@@ -1,0 +1,85 @@
+"""Service registry. Each provider exposes the same five calls, so the dialog,
+limits panel and Batch import never change. Google is the default."""
+import json, time, base64, pathlib, urllib.request
+from . import models as G, client as GC
+
+def _req(url, data=None, headers=None, method=None):
+    r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    with urllib.request.urlopen(r, timeout=300) as resp:
+        return resp.read()
+
+class Google:
+    key_name, label = "google_api_key", "Google Gemini Omni"
+    def list_models(self, key): return G.list_models(key)
+    def run(self, key, model, src, prompt, resolution, say):
+        f = GC.upload(key, src); say("generating")
+        op = GC.start_edit(key, model, f["uri"], prompt, resolution)
+        resp = GC.wait(key, op)
+        return resp["generateVideoResponse"]["generatedSamples"][0]["video"]["uri"], key  # TODO(verify)
+    def download(self, key, uri, dest): return GC.download(key, uri, dest)
+
+class Runway:
+    """Runway API. Edits come back at the clip's own resolution, max 1080p, same fps.
+    Input: 2-30 s, 30 fps or lower, under 16 MB when sent inline."""
+    key_name, label = "runway_api_key", "Runway"
+    API = "https://api.dev.runwayml.com/v1"
+    MODELS = {
+        "gen4_aleph": {"label": "Gen-4 Aleph", "max_seconds": 30, "min_seconds": 2,
+                       "fps": None, "max_fps": 30, "resolutions": ["1080p"], "max_mb": 16},
+        # TODO(verify id): Aleph 2 is listed by resellers; confirm the official model id.
+        "aleph2": {"label": "Aleph 2 (verify)", "max_seconds": 30, "min_seconds": 2,
+                   "fps": None, "max_fps": 30, "resolutions": ["1080p"], "max_mb": 16},
+    }
+    # Ruby: SDR -> 16-bit HDR. No prompt. Max/Enterprise plans only.
+    # TODO(verify): official endpoint + model id for conversion of an uploaded clip.
+    RUBY = {"ruby": {"label": "Ruby — SDR to 16-bit HDR", "max_seconds": 30, "min_seconds": 2,
+                     "fps": None, "max_fps": 30, "resolutions": ["source"], "max_mb": 16,
+                     "no_prompt": True}}
+    FORMATS = {"EXR sequence (16-bit half, linear BT.2020)": "hdr_exr_sequence",
+               "ProRes HDR (12-bit)": "hdr_prores",
+               "MP4 (SDR)": None}
+    RATIOS = ["1280:720", "720:1280", "1104:832", "832:1104", "960:960", "1584:672", "848:480", "640:480"]
+
+    def _h(self, key):
+        return {"Authorization": f"Bearer {key}", "X-Runway-Version": "2024-11-06",
+                "Content-Type": "application/json"}
+
+    def list_models(self, key): return {**self.MODELS, **self.RUBY}
+
+    def _ratio(self, w, h):
+        a = w / h
+        return min(self.RATIOS, key=lambda r: abs(int(r.split(":")[0]) / int(r.split(":")[1]) - a))
+
+    def run(self, key, model, src, prompt, resolution, say, w=1920, h=1080, out_format=None):
+        p = pathlib.Path(src)
+        if p.stat().st_size > 16 * 1024 * 1024:
+            raise RuntimeError("Clip is over Runway's 16 MB inline limit — shorten the range.")
+        uri = "data:video/mp4;base64," + base64.b64encode(p.read_bytes()).decode()
+        if model == "ruby":
+            body = {"model": "ruby", "videoUri": uri}
+            endpoint = "video_to_video"   # TODO(verify): Ruby may have its own endpoint
+        else:
+            body = {"model": model, "videoUri": uri, "promptText": prompt, "ratio": self._ratio(w, h)}
+            endpoint = "video_to_video"
+        if out_format: body["outputFormat"] = out_format
+        task = json.loads(_req(f"{self.API}/{endpoint}", json.dumps(body).encode(), self._h(key)))["id"]
+        say("generating")
+        while True:
+            t = json.loads(_req(f"{self.API}/tasks/{task}", headers=self._h(key)))
+            if t["status"] == "SUCCEEDED": return t["output"][0], key
+            if t["status"] in ("FAILED", "CANCELLED"): raise RuntimeError(t.get("failure", t["status"]))
+            time.sleep(8)
+
+    def download(self, key, uri, dest):
+        data = _req(uri)
+        if data[:2] == b"PK":   # EXR sequences arrive as a zip of frames
+            import zipfile, io
+            folder = pathlib.Path(dest).with_suffix("")
+            zipfile.ZipFile(io.BytesIO(data)).extractall(folder)
+            exrs = sorted(folder.rglob("*.exr"))
+            return exrs[0] if exrs else folder   # Flame imports the sequence from frame one
+        ext = ".mov" if data[4:8] == b"ftyp" and b"qt" in data[8:12] else pathlib.Path(dest).suffix
+        dest = pathlib.Path(dest).with_suffix(ext); dest.write_bytes(data); return dest
+
+PROVIDERS = {"google": Google(), "runway": Runway()}
+DEFAULT = "google"

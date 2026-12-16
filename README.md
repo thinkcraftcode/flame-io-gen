@@ -1,0 +1,111 @@
+# flame-io-gen
+
+Route a clip out of Autodesk Flame to a generative video service, and get the
+result back as a new node in the same Batch setup.
+
+**Status: untested in Flame.** The code is complete and parses, but no part of
+it has run inside a real Flame yet. Lines marked `TODO(verify)` are educated
+guesses about Google's and Runway's request shapes and about Flame 2027's
+export and clip APIs. Expect to fix a few of those on first run.
+
+Built for Flame 2027, with a 2026 fallback. Linux and macOS.
+
+## Install (no admin rights)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thinkcraftcode/flame-io-gen/main/install.sh | bash
+```
+
+Then in Flame: **Python > Rescan Python Hooks**.
+
+The installer drops the package into Flame's per-user Python hook folder, which
+needs no root access. Re-run the same command to update.
+
+## Use
+
+Right-click a clip in Batch (or the Media Panel) → **AI → Edit with AI...**
+
+```
+┌─ Edit with AI ─────────────────────────────────┐
+│  Prompt   ┌──────────────────────────────────┐ │
+│           │ Describe the edit                │ │
+│           └──────────────────────────────────┘ │
+│  Service  [ Google Gemini Omni           ▾ ]   │
+│  Model    [ Gemini Omni 1.2 Flash (latest) ▾ ] │
+│  Output   [ 4k                           ▾ ]   │
+│  In       [    1 ]                             │
+│  Out      [  432 ]                             │
+│                                                │
+│  Limits          Sent          Returned        │
+│  Resolution      3840x2160     4k              │
+│  Frame rate      25            24        ◀amber│
+│  Duration        17.3s         15.0s     ◀amber│
+│                                                │
+│                         [ Cancel ]  [ Send ]   │
+└────────────────────────────────────────────────┘
+```
+
+Anything the service will change is highlighted in amber before you send, so a
+4K plate never comes back as a surprise 1080p. Send closes the window and the
+job runs in the background — Flame stays usable. The result imports to the
+current Batch schematic, named `<service>_<model>_<resolution>`.
+
+## Services
+
+| Service | Model | Takes your plate? | Returns |
+|---|---|---|---|
+| Google (default) | Gemini Omni 1.2 / 1.1 Flash | yes, up to 15 s | 720p / 1080p / 4K, 24 fps |
+| Runway | Gen-4 Aleph | yes, 2–30 s, ≤30 fps | source res capped at 1080p, source fps |
+| Runway | Ruby — SDR to 16-bit HDR | yes, no prompt | EXR sequence, ProRes HDR, or MP4 |
+
+Notes:
+- Veo is deliberately absent. It generates new shots but cannot edit an
+  existing plate, so it does not fit this workflow.
+- Runway clips are sent inline and must be under 16 MB. Keep test ranges short.
+- Ruby needs a Runway Max or Enterprise plan.
+- Ruby's EXRs are **linear BT.2020**. Tag them correctly on import or they will
+  look wrong in Flame.
+
+## API keys
+
+First use of a service prompts for its key. Keys are stored per service in
+`~/.config/flame-io-gen/config.json`, mode 600.
+
+For a facility-wide key later, set these in Flame's launch environment — they
+override the personal file with no code change:
+
+```
+FLAME_IOGEN_GOOGLE_KEY
+FLAME_IOGEN_RUNWAY_KEY
+```
+
+## Before using this on client work
+
+Footage leaves the building. Clear it against the NDA and security policy of
+whoever owns the plate.
+
+## Layout
+
+```
+flame_io_gen/
+  hook.py        Flame menu entry points; runs the job on a worker thread
+  dialog.py      the options window (PySide6, PySide2 fallback)
+  providers.py   one class per service — add a service here, nothing else changes
+  models.py      model list + the pre-flight limits calculation
+  client.py      Google upload / long-running-operation / download
+  config.py      per-service keys, env-var override
+install.sh       no-admin installer
+```
+
+Adding a service means adding one class to `providers.py` with `list_models`,
+`run` and `download`. The dialog, limits panel and Batch import pick it up
+automatically.
+
+## Roadmap
+
+- [ ] First successful round-trip in Flame (Google, short clip)
+- [ ] Verify the Omni edit request/response shape against Google's docs
+- [ ] Verify Flame 2027 export preset path and `PyClipNode` attribute names
+- [ ] Confirm Ruby's endpoint and model id
+- [ ] Runway hosted upload, to get past the 16 MB inline cap
+- [ ] Submit to Logik Portal once tested
