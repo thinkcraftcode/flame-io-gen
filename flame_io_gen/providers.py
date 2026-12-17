@@ -20,6 +20,7 @@ def _req(url, data=None, headers=None, method=None):
 class Google:
     """Gemini Omni video editing, via the Interactions API."""
     key_name, label = "google_api_key", "Google Gemini Omni"
+    max_upload_mb = 1900          # Files API, not inline
 
     def list_models(self, key):
         return G.list_models(key)
@@ -53,6 +54,7 @@ class Runway:
     """Runway API. Edits come back at the clip's own resolution, max 1080p, same fps.
     Input: 2-30 s, 30 fps or lower, under 16 MB when sent inline."""
     key_name, label = "runway_api_key", "Runway"
+    max_upload_mb = 16            # Runway's inline limit
     API = "https://api.dev.runwayml.com/v1"
     MODELS = {
         "gen4_aleph": {"label": "Gen-4 Aleph", "max_seconds": 30, "min_seconds": 2,

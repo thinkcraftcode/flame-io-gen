@@ -168,7 +168,11 @@ check("plain H.264 ranks first",
 check("ProRes is usable, not rejected",
       compat._score_preset(_prores) > -1000, str(compat._score_preset(_prores)))
 check("a constrained profile named only in a .cdxprof path is caught",
-      compat._score_preset(_avchd) < compat._score_preset(_prores),
+      compat._score_preset(_avchd) < compat._score_preset(_h264),
+      f"{compat._score_preset(_avchd)} vs {compat._score_preset(_h264)}")
+check("even a constrained H.264 is tried before ProRes — it needs no "
+      "re-encoder",
+      compat._score_preset(_avchd) > compat._score_preset(_prores),
       f"{compat._score_preset(_avchd)} vs {compat._score_preset(_prores)}")
 check("a still-image codec is rejected", compat._score_preset(_tiff) == -1000)
 check("presets are never rewritten",
@@ -262,18 +266,31 @@ check("a file ffmpeg cannot read is passed through, not lost",
       _tco.path.exists(str(_out)), f"{_out} / {_note}")
 check("the reason is explained", bool(_note), _note)
 
+print("  -- a small export skips the re-encode entirely --")
+_small = _tco.path.join(_tmp, "small.mov")
+open(_small, "wb").write(b"\x00\x00\x00\x20ftypqt  " + b"z" * 2_000_000)
+_must, _mb = _tc.needed(_small, 25)
+check("a 2 MB export needs no ffmpeg", _must is False, f"{_mb:.1f} MB")
+_big = _tco.path.join(_tmp, "big.mov")
+open(_big, "wb").write(b"\x00\x00\x00\x20ftypqt  " + b"z" * 26_000_000)
+check("a 26 MB export does need re-encoding", _tc.needed(_big, 25)[0] is True)
+check("base64 overhead is allowed for",
+      _tc.needed(_big, 40)[0] is False and _tc.needed(_big, 30)[0] is True,
+      f"{_tc.needed(_big, 30)}")
+
 _real_find = _tc.find_ffmpeg
 _tc.find_ffmpeg = lambda: None
 try:
-    _tc.to_h264(_fake, _tco.path.join(_tmp, "out2.mp4"))
+    _tc.to_h264(_big, _tco.path.join(_tmp, "out2.mp4"))
     _raised = ""
 except RuntimeError as exc:
     _raised = str(exc)
 finally:
     _tc.find_ffmpeg = _real_find
-check("a missing ffmpeg stops the job instead of uploading a huge file",
-      "not installed" in _raised, _raised[:80])
-check("the message says how to fix it", "brew install ffmpeg" in _raised)
+check("a missing ffmpeg stops a too-large job rather than uploading it",
+      "too large to send" in _raised, _raised[:90])
+check("the message suggests fixes that need no admin rights",
+      "shorten the range" in _raised and "Settings" in _raised)
 check("the search path is reportable", len(_tc.searched()) > 5)
 
 print("\nthread safety — this class of bug ABORTS Flame, it does not raise")

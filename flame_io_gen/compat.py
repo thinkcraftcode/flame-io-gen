@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "2d60466 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "20c72b5 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -152,7 +152,10 @@ def _score_preset(path: str) -> int:
     if not is_h264 and not other_codec:
         return -1000
 
-    score = 0 if is_h264 else -250     # usable, but try H.264 first
+    # Non-H.264 only after every H.264 preset has been tried: it exports fine
+    # but is far too large to send without a re-encoder, which a box without
+    # admin rights may not have.
+    score = 0 if is_h264 else -900
 
     # AVCHD is a delivery profile with a fixed table of allowed frame rate and
     # resolution pairs. It rejects 24.000p at 1280x720 outright, which is a
@@ -451,6 +454,7 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
         for _, candidate in rank_presets(8):
             if candidate not in presets:
                 presets.append(candidate)
+    # Pinned means pinned: one preset, one attempt, no dialogs from the walk.
 
     wraps = {"single": lambda c: c, "list": lambda c: [c]}
     combos = [(src_label, src, w_label)

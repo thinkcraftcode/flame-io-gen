@@ -88,12 +88,11 @@ Model  [ ByteDance — Seedance 2.0 V2V   (v2v)     ]
        [ Topaz — Starlight Upscale      (upscale) ]
 ```
 
-Flame's exports are re-encoded to H.264 before being sent. Its H.264 presets
-on a given box may all use constrained delivery profiles that refuse ordinary
-frame rates such as 24.000p, so Flame writes ProRes — which it can always
-produce — and ffmpeg normalises it. A 2-second 1080p ProRes MOV is about
-26 MB; the same clip as H.264 is under 1 MB. Needs `ffmpeg` on PATH; without
-it the export is sent as-is and the reason is reported.
+A Flame H.264 export of a few megabytes is sent untouched — the normal path,
+needing nothing installed. Only a heavy export is re-encoded first, which
+means Flame fell back to ProRes because its H.264 presets refused the plate's
+frame rate; that re-encode needs `ffmpeg`, and without it the job stops and
+says so rather than uploading something the service will reject.
 
 Venice takes the plate inline as base64, so the window shows the estimated
 upload size and blocks past a cap (25 MB by default, `venice_max_mb` in
@@ -107,7 +106,13 @@ config). **Raw — send uncapped** overrides it per job.
 ## Settings
 
 **Settings...** in the Edit window holds all three API keys, the output
-folder, an export preset override and a CA bundle override. Stored in
+folder, an export preset override and a CA bundle override.
+
+Pinning a preset in **Export preset** makes it the only one used — no
+ranking, no walking the list, one export call and no dialogs from failed
+attempts. Whichever preset first produces a usable file is pinned
+automatically. **AI → Testing → List Export Presets** shows what is
+available, with the codec and profile each resolves to. Stored in
 `~/.config/flame-io-gen/config.json`, mode 600.
 
 A facility-wide key set in `FLAME_IOGEN_VENICE_KEY`,

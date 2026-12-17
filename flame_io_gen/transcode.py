@@ -67,9 +67,23 @@ def target_height(resolution, source_height: int) -> int | None:
     return None
 
 
+def needed(src, budget_mb: float) -> tuple[bool, float]:
+    """Whether the export must be re-encoded to fit the service's limit.
+
+    base64 inflates by about a third, so the file itself has to sit under
+    roughly three quarters of the service's byte limit.
+    """
+    size_mb = pathlib.Path(src).stat().st_size / 1e6
+    return size_mb > budget_mb * 0.72, size_mb
+
+
 def to_h264(src, dest, resolution=None, source_height: int = 1080,
             crf: int = 20, on_status=None) -> tuple[pathlib.Path, str]:
     """Re-encode to H.264 in MP4. Returns (path, note).
+
+    Only called when the export is too large to send as it stands — a Flame
+    H.264 export of a couple of megabytes goes straight out untouched, which
+    is the normal path and needs no ffmpeg at all.
 
     Audio is dropped: none of these models use it and it only adds bytes.
     """
@@ -80,13 +94,13 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
     exe = find_ffmpeg()
     if not exe:
         raise RuntimeError(
-            f"ffmpeg is not installed on this machine, so the {before:.0f} MB "
-            "export cannot be re-encoded for upload.\n\n"
-            "Flame's H.264 presets here refuse this plate's frame rate, so it "
-            "exported as ProRes, which every service rejects as too large.\n\n"
-            "Fix: install ffmpeg (brew install ffmpeg), or put a build at "
-            "~/ffmpeg/ffmpeg. Run AI > Testing > Run Self Test to confirm it "
-            "is seen.")
+            f"The export is {before:.0f} MB, too large to send, and there is "
+            "no ffmpeg here to re-encode it.\n\n"
+            "This happens when Flame falls back to ProRes because its H.264 "
+            "presets refuse the plate's frame rate.\n\n"
+            "Without admin rights: shorten the range, pick a lower Output "
+            "resolution, or pin a working H.264 preset in Settings — "
+            "AI > Testing > List Export Presets shows which are available.")
 
     cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), "-an"]
     height = target_height(resolution, source_height)

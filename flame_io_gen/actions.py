@@ -50,15 +50,22 @@ def _run_job(src, job, opts, cfg):
         compat.notify(f"{stage['name']}: {msg}")
 
     try:
-        # Flame may only be able to write a format with no frame-rate
-        # constraints — ProRes — which is far too large to send. Normalise to
-        # H.264 here, on the worker thread, before anything is uploaded.
-        src, note = transcode.to_h264(
-            src, pathlib.Path(job) / "upload.mp4",
-            resolution=opts.get("resolution"),
-            source_height=opts.get("h") or 1080,
-            on_status=say)
-        say(note)
+        # A Flame H.264 export of a few megabytes goes out untouched — the
+        # normal path, and it needs no re-encoder. Only a heavy export, which
+        # means Flame fell back to ProRes, has to be re-encoded first.
+        budget = float(getattr(prov, "max_upload_mb", 0)
+                       or cfg.get("venice_max_mb") or 25)
+        must, size_mb = transcode.needed(src, budget)
+        if must:
+            say(f"export is {size_mb:.0f} MB, over the {budget:.0f} MB limit")
+            src, note = transcode.to_h264(
+                src, pathlib.Path(job) / "upload.mp4",
+                resolution=opts.get("resolution"),
+                source_height=opts.get("h") or 1080,
+                on_status=say)
+            say(note)
+        else:
+            say(f"export is {size_mb:.1f} MB — sending as-is")
 
         ok, why = compat.playable(str(src))
         if not ok:
