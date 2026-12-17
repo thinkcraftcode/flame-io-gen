@@ -357,17 +357,28 @@ check("menu is a list of one group", isinstance(menu, list) and len(menu) == 1)
 check("group is named AI", menu[0]["name"] == "AI", menu[0]["name"])
 
 acts = {a["name"]: a for a in menu[0]["actions"]}
-check("Edit with AI is top level",
-      "Edit with AI..." in acts and "hierarchy" not in acts["Edit with AI..."])
-for t in ("Test Export Only", "Test Connection", "Run Self Test"):
+actions_mod = importlib.import_module("flame_io_gen.actions")
+
+# The bug this guards: an action was written, tested, and never added to the
+# menu, because the insertion was a string replace that silently missed.
+check("every action in the table is in the menu",
+      {label for label, *_ in actions_mod._MENU} == set(acts),
+      str(set(acts) ^ {label for label, *_ in actions_mod._MENU}))
+check("every handler the table names exists",
+      all(callable(getattr(actions_mod, h, None))
+          for _, h, _, _ in actions_mod._MENU))
+check("List Export Presets is reachable", "List Export Presets" in acts,
+      str(sorted(acts)))
+check("Edit with AI is top level and first",
+      "hierarchy" not in acts["Edit with AI..."]
+      and acts["Edit with AI..."]["order"] == 1)
+for t in ("Test Export Only", "Test Connection", "List Export Presets",
+          "Run Self Test"):
     check(f"{t} sits under Testing",
           acts.get(t, {}).get("hierarchy") == ["Testing"],
           str(acts.get(t, {}).get("hierarchy")))
-check("Edit with AI is ordered first",
-      acts["Edit with AI..."]["order"] == 1)
-check("testing entries are ordered",
-      [acts[t]["order"] for t in
-       ("Test Export Only", "Test Connection", "Run Self Test")] == [1, 2, 3])
+check("orders are unique and sequential",
+      sorted(a["order"] for a in acts.values()) == list(range(1, len(acts) + 1)))
 for a in menu[0]["actions"]:
     check(f"{a['name']} has isVisible+execute",
           callable(a.get("isVisible")) and callable(a.get("execute")))

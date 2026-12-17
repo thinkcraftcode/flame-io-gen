@@ -357,27 +357,36 @@ def _guard(fn):
     return wrapped
 
 
+# One table, so an action cannot be written and then forgotten: menu() is
+# built from it, and the tests assert every entry here is reachable.
+#   (label, handler name, visibility, submenu)
+_MENU = (
+    ("Edit with AI...",      "_launch",          "_is_clip", None),
+    ("Test Export Only",     "_test_export",     "_is_clip", "Testing"),
+    ("Test Connection",      "_test_connection", "_always",  "Testing"),
+    ("List Export Presets",  "_list_presets",    "_always",  "Testing"),
+    ("Run Self Test",        "_self_test",       "_always",  "Testing"),
+)
+
+
 def menu():
-    """One AI group: the real action at the top, testing in a submenu.
+    """One AI group: the real action first, the testing ones after it.
 
-    Flame 2023.2+ places an action inside a submenu via the "hierarchy" key
-    (a list of submenu names) and orders entries with "order". A Flame that
-    does not understand either key ignores it and shows the action at the
-    top level, so this degrades rather than breaking.
+    Flame 2023.2+ is documented to place an action inside a submenu via a
+    "hierarchy" key, but this Flame ignores it and lists everything flat, so
+    the submenu is a nicety rather than something to rely on.
     """
-    return [{
-        "name": "AI",
-        "actions": [
-            {"name": "Edit with AI...", "order": 1,
-             "isVisible": _is_clip, "execute": _guard(_launch)},
-
-            {"name": "Test Export Only", "hierarchy": ["Testing"], "order": 1,
-             "isVisible": _is_clip, "execute": _guard(_test_export)},
-            {"name": "Test Connection", "hierarchy": ["Testing"], "order": 2,
-             "isVisible": _always, "execute": _guard(_test_connection)},
-            {"name": "Run Self Test", "hierarchy": ["Testing"], "order": 3,
-             "isVisible": _always, "execute": _guard(_self_test)},
-        ],
-    }]
+    actions = []
+    for order, (label, handler, visible, submenu) in enumerate(_MENU, start=1):
+        entry = {
+            "name": label,
+            "order": order,
+            "isVisible": globals()[visible],
+            "execute": _guard(globals()[handler]),
+        }
+        if submenu:
+            entry["hierarchy"] = [submenu]
+        actions.append(entry)
+    return [{"name": "AI", "actions": actions}]
 
 

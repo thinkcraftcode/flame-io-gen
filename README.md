@@ -34,11 +34,14 @@ Right-click a clip in Batch or the Media Panel:
 ```
 AI
 ├── Edit with AI...
-└── Testing
-    ├── Test Export Only      export and stop — no key, no network
-    ├── Test Connection       reach each service, report the CA bundle
-    └── Run Self Test         build, resolved API, presets, clip info
+├── Test Export Only        export and stop — no key, no network
+├── Test Connection         reach each service, report the CA bundle
+├── List Export Presets     every preset, with its codec and profile
+└── Run Self Test           build, resolved API, presets, clip info
 ```
+
+The testing entries ask to sit in a `Testing` submenu, which Flame 2023.2+
+documents but this one ignores, so they list flat.
 
 **Edit with AI** opens one window:
 
