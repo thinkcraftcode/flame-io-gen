@@ -1,5 +1,6 @@
-"""Service registry. Each provider exposes the same five calls, so the dialog,
-limits panel and Batch import never change. Google is the default."""
+"""Service registry. Each provider exposes the same calls, so the dialog,
+limits panel and Batch import never change. Venice is the default: one key
+reaches most vendors' models, and its model list is fetched live."""
 import json, time, base64, pathlib, urllib.request
 try:
     from . import models as G, client as GC, net
@@ -111,5 +112,189 @@ class Runway:
         ext = ".mov" if data[4:8] == b"ftyp" and b"qt" in data[8:12] else pathlib.Path(dest).suffix
         dest = pathlib.Path(dest).with_suffix(ext); dest.write_bytes(data); return dest
 
-PROVIDERS = {"google": Google(), "runway": Runway()}
-DEFAULT = "google"
+class Venice:
+    """Venice.ai — one key, most global video models.
+
+    Pattern: POST /video/queue returns a queue_id, then POST /video/retrieve
+    is polled until the result arrives. Only models that take an input video
+    are offered here: video-to-video, edit and upscale.
+
+    The model list is fetched live, because Venice's own docs say to discover
+    IDs and capabilities from /models rather than hardcoding them.
+    """
+    key_name, label = "venice_api_key", "Venice"
+    API = "https://api.venice.ai/api/v1"
+    DEFAULT_MAX_MB = 25          # encoded size; overridable in config
+
+    # Venice model ids are prefixed by family. Map the known ones to a vendor
+    # name; anything new falls back to its first id segment.
+    VENDORS = {
+        "seedance": "ByteDance", "kling": "Kuaishou", "ltx": "Lightricks",
+        "vidu": "Vidu", "pixverse": "PixVerse", "flux": "Black Forest Labs",
+        "happywan": "HappyWan", "wan": "Alibaba", "grok": "xAI",
+        "hailuo": "MiniMax", "minimax": "MiniMax", "veo": "Google",
+        "runway": "Runway", "sora": "OpenAI", "luma": "Luma",
+        "topaz": "Topaz", "starlight": "Topaz",
+    }
+
+    # A model is offered when it accepts an input video. Capability field
+    # names are not documented, so check the plausible ones and fall back to
+    # the id. Self test prints what was found so this can be tightened.
+    _VIDEO_IN = ("video-to-video", "video_to_video", "v2v", "upscale",
+                 "-edit", "_edit")
+    _VIDEO_OUT_ONLY = ("text-to-video", "image-to-video",
+                       "reference-to-video", "t2v", "i2v", "r2v")
+
+    def _headers(self, key):
+        return {"Authorization": f"Bearer {key}",
+                "Content-Type": "application/json"}
+
+    # --- model discovery --------------------------------------------------
+    def _vendor_for(self, model_id: str) -> str:
+        low = model_id.lower()
+        for prefix, vendor in self.VENDORS.items():
+            if low.startswith(prefix) or f"-{prefix}" in low:
+                return vendor
+        return model_id.split("-")[0].replace("_", " ").title()
+
+    def _mode_for(self, model_id: str, spec: dict) -> str | None:
+        """'v2v', 'edit', 'upscale', or None when it takes no input video."""
+        low = model_id.lower()
+        caps = " ".join(str(spec.get(k, "")) for k in
+                        ("modes", "capabilities", "type", "constraints",
+                         "supported_inputs", "traits")).lower()
+        # Venice writes capabilities as prose ("Video to Video"), ids with
+        # hyphens. Normalise separators so one match rule serves both.
+        blob = (low + " " + caps).replace("_", "-").replace(" ", "-")
+
+        if "upscale" in blob:
+            return "upscale"
+        if "edit" in blob:
+            return "edit"
+        if any(h in blob for h in ("video-to-video", "video_to_video", "v2v")):
+            return "v2v"
+        if any(h in low for h in self._VIDEO_OUT_ONLY):
+            return None
+        return None
+
+    def list_models(self, key):
+        if not key:
+            return {}                   # no key yet: do not stall the dialog
+        try:
+            body = _req(f"{self.API}/models?type=video", headers=self._headers(key))
+            payload = json.loads(body)
+        except Exception:
+            return {}
+
+        entries = payload.get("data") or payload.get("models") or []
+        out: dict[str, dict] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            mid = entry.get("id") or entry.get("model") or entry.get("name")
+            if not mid:
+                continue
+            spec = entry.get("model_spec") or entry.get("spec") or entry
+            mode = self._mode_for(str(mid), spec if isinstance(spec, dict) else {})
+            if mode is None:
+                continue
+
+            constraints = spec.get("constraints") if isinstance(spec, dict) else {}
+            constraints = constraints if isinstance(constraints, dict) else {}
+            durations = (constraints.get("durations")
+                         or spec.get("durations") or [])
+            secs = []
+            for d in durations:
+                digits = "".join(c for c in str(d) if c.isdigit())
+                if digits:
+                    secs.append(int(digits))
+            resolutions = (constraints.get("resolutions")
+                           or spec.get("resolutions")
+                           or ["720p", "1080p"])
+
+            pretty = str(mid).replace("-", " ").title()
+            out[str(mid)] = {
+                "label": pretty,
+                "vendor": self._vendor_for(str(mid)),
+                "mode": mode,
+                "max_seconds": max(secs) if secs else 10,
+                "fps": None,                       # Venice keeps source fps
+                "resolutions": (["source"] if mode == "upscale"
+                                else [str(r) for r in resolutions]),
+                "no_prompt": mode == "upscale",
+            }
+        return out
+
+    # --- the job ------------------------------------------------------------
+    def run(self, key, model, src, prompt, resolution, say, w=1920, h=1080,
+            out_format=None, seconds=None, raw=False, max_mb=None):
+        p = pathlib.Path(src)
+        data = p.read_bytes()
+        encoded = base64.b64encode(data).decode()
+        size_mb = len(encoded) / 1e6
+        cap = float(max_mb if max_mb is not None else self.DEFAULT_MAX_MB)
+
+        if not raw and size_mb > cap:
+            raise RuntimeError(
+                f"Encoded clip is {size_mb:.1f} MB, over the {cap:.0f} MB cap. "
+                "Shorten the range, or tick Raw to send it anyway.")
+        if raw and size_mb > cap:
+            say(f"sending {size_mb:.0f} MB uncapped")
+
+        body: dict = {
+            "model": model,
+            "video_url": "data:video/mp4;base64," + encoded,
+            "duration": f"{int(round(seconds))}s" if seconds else "auto",
+        }
+        if prompt:
+            body["prompt"] = prompt
+        if resolution in ("360p", "480p", "720p", "1080p", "4k", "2160p"):
+            body["resolution"] = resolution
+        elif resolution and resolution.endswith("x"):          # upscale models
+            body["upscale_factor"] = int(resolution.rstrip("x"))
+        if h and w:
+            body["aspect_ratio"] = "9:16" if h > w else "16:9"
+
+        queued = json.loads(_req(f"{self.API}/video/queue",
+                                 json.dumps(body).encode(), self._headers(key)))
+        queue_id = queued.get("queue_id") or queued.get("id")
+        if not queue_id:
+            raise RuntimeError(f"No queue_id in Venice's reply: {str(queued)[:300]}")
+
+        say("generating")
+        deadline = time.time() + 1800
+        while time.time() < deadline:
+            payload = json.dumps({"queue_id": queue_id, "model": model}).encode()
+            raw_body = _req(f"{self.API}/video/retrieve", payload,
+                            self._headers(key))
+
+            # Retrieve returns the MP4 itself once ready, otherwise JSON status.
+            if raw_body[:4] == b"\x00\x00\x00\x18" or b"ftyp" in raw_body[:16]:
+                return ("bytes:" + queue_id, (key, raw_body))
+
+            try:
+                status = json.loads(raw_body)
+            except Exception:
+                return ("bytes:" + queue_id, (key, raw_body))
+
+            state = str(status.get("status") or status.get("state") or "").lower()
+            if status.get("download_url"):
+                return status["download_url"], key
+            if state in ("failed", "error", "cancelled"):
+                raise RuntimeError(status.get("error") or state)
+            time.sleep(8)
+
+        raise RuntimeError("Venice did not finish within 30 minutes")
+
+    def download(self, key, uri, dest):
+        dest = pathlib.Path(dest)
+        if isinstance(key, tuple):            # bytes came back with the job
+            _, payload = key
+            dest.write_bytes(payload)
+            return dest
+        dest.write_bytes(_req(uri))
+        return dest
+
+
+PROVIDERS = {"venice": Venice(), "google": Google(), "runway": Runway()}
+DEFAULT = "venice"

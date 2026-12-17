@@ -40,3 +40,12 @@ def preflight(src_w, src_h, src_fps, n_frames, model, resolution):
         ("Frame rate", f"{src_fps:g}", f"{model['fps']}", abs(src_fps - model["fps"]) > .01),
         ("Duration", f"{secs:.1f}s", f"{out_secs:.1f}s", out_secs < secs),
     ]
+
+
+def encoded_estimate_mb(w: int, h: int, seconds: float) -> float:
+    """Rough encoded size of the H.264 export, plus base64's one-third
+    overhead. Only needs to be close enough to warn before sending."""
+    pixels = max(w * h, 1)
+    mbps = 8.0 if pixels <= 1280 * 720 else 16.0 if pixels <= 1920 * 1080 else 45.0
+    megabytes = mbps * max(seconds, 0.1) / 8.0
+    return megabytes * 4 / 3

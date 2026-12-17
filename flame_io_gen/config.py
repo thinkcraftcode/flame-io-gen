@@ -8,9 +8,10 @@ WORK_DIR = pathlib.Path.home() / "Documents" / "flame-io-gen"
 _OLD_WORK_DIRS = {str(pathlib.Path.home() / "flame-io-gen-jobs")}
 
 DEFAULTS = {
-    "google_api_key": "", "runway_api_key": "",
-    "default_service": "google",
-    "default_model": "gemini-omni-1.2-flash",
+    "venice_api_key": "", "google_api_key": "", "runway_api_key": "",
+    "default_service": "venice",
+    "default_model": "",        # remembered per service
+    "venice_max_mb": 25,        # encoded-size cap; Raw on the dialog bypasses
     "ca_bundle": "",        # pin a CA bundle .pem if TLS fails
     "export_preset": "",    # pin an absolute .xml path to override ranking
     "export_combo": "",     # cached "<source attr>|<single|list>" that worked
@@ -36,6 +37,8 @@ def load():
         "FLAME_IOGEN_GOOGLE_KEY", d.get("google_api_key") or d.get("api_key", ""))
     d["runway_api_key"] = os.environ.get(
         "FLAME_IOGEN_RUNWAY_KEY", d["runway_api_key"])
+    d["venice_api_key"] = os.environ.get(
+        "FLAME_IOGEN_VENICE_KEY", d.get("venice_api_key", ""))
     return d
 
 

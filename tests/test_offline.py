@@ -63,7 +63,9 @@ check("nothing flagged when it all fits",
 
 print("\nproviders")
 from flame_io_gen.providers import PROVIDERS, DEFAULT       # noqa: E402
-check("google is the default", DEFAULT == "google")
+check("venice is the default", DEFAULT == "venice", DEFAULT)
+check("google and runway are still available",
+      {"google", "runway"} <= set(PROVIDERS), str(sorted(PROVIDERS)))
 for name, prov in PROVIDERS.items():
     for m in ("list_models", "run", "download"):
         check(f"{name}.{m}", callable(getattr(prov, m, None)))
@@ -76,6 +78,40 @@ check("16:9 picks 1280:720", rw._ratio(1920, 1080) == "1280:720",
       rw._ratio(1920, 1080))
 check("9:16 picks 720:1280", rw._ratio(1080, 1920) == "720:1280",
       rw._ratio(1080, 1920))
+
+print("\nvenice — video-input models only, grouped by vendor")
+V = PROVIDERS["venice"]
+check("no key returns no models, without a network call", V.list_models("") == {})
+
+for mid, vendor in (("seedance-2-0-video-to-video", "ByteDance"),
+                    ("kling-o3-pro-reference-to-video", "Kuaishou"),
+                    ("ltx-video-2-3-fast", "Lightricks"),
+                    ("totally-new-family-v2v", "Totally")):
+    check(f"vendor of {mid}", V._vendor_for(mid) == vendor, V._vendor_for(mid))
+
+modes = {
+    "seedance-2-0-video-to-video": "v2v",
+    "happywan-edit": "edit",
+    "starlight-upscale": "upscale",
+    "seedance-2-0-text-to-video-basic": None,
+    "kling-o3-pro-image-to-video": None,
+    "kling-o3-pro-reference-to-video": None,
+}
+for mid, want in modes.items():
+    got = V._mode_for(mid, {})
+    check(f"mode of {mid} is {want}", got == want, str(got))
+check("text/image/reference-only models are excluded",
+      all(V._mode_for(m, {}) is None for m in
+          ("x-text-to-video", "x-image-to-video", "x-reference-to-video")))
+check("capability data can promote a model the id does not describe",
+      V._mode_for("mystery-model", {"modes": ["Video to Video"]}) == "v2v")
+
+print("\nupload-size estimate drives the cap")
+est_720 = models.encoded_estimate_mb(1280, 720, 2)
+est_4k = models.encoded_estimate_mb(4608, 3164, 10)
+check("720p/2s is small", est_720 < 5, f"{est_720:.1f} MB")
+check("4K/10s is over the 25 MB default cap", est_4k > 25, f"{est_4k:.1f} MB")
+check("base64 overhead is included", est_720 > 8 * 2 / 8, f"{est_720:.1f}")
 
 print("\nconfig")
 os.environ["FLAME_IOGEN_GOOGLE_KEY"] = "env-override"

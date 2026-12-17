@@ -49,8 +49,15 @@ def _run_job(src, job, opts, cfg):
 
     try:
         say("uploading")
-        kw = {"w": opts["w"], "h": opts["h"], "out_format": opts.get("out_format")} \
-            if opts["service"] == "runway" else {}
+        kw = {"w": opts["w"], "h": opts["h"]}
+        if opts["service"] == "runway":
+            kw["out_format"] = opts.get("out_format")
+        elif opts["service"] == "venice":
+            kw["seconds"] = opts.get("seconds")
+            kw["raw"] = opts.get("raw", False)
+            kw["max_mb"] = cfg.get("venice_max_mb")
+        else:
+            kw.pop("w"); kw.pop("h")
         uri, dl_key = prov.run(key, opts["model"], src, opts["prompt"],
                                opts["resolution"], say, **kw)
 
@@ -91,6 +98,11 @@ def _launch(selection):
         cfg[prov.key_name] = dialog.ask_key(prov.label)
         if not cfg[prov.key_name]:
             return
+        config.save(cfg)
+
+    if opts.get("model") and cfg.get("default_model") != opts["model"]:
+        cfg["default_model"] = opts["model"]
+        cfg["default_service"] = opts["service"]
         config.save(cfg)
 
     # The export happens HERE, on the main thread, before any thread starts.

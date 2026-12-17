@@ -47,15 +47,17 @@ AI
 │  Prompt   ┌──────────────────────────────────┐ │
 │           │ Describe the edit                │ │
 │           └──────────────────────────────────┘ │
-│  Service  [ Google Gemini Omni           ▾ ]   │
-│  Model    [ Gemini Omni 1.2 Flash (latest) ▾ ] │
+│  Service  [ Venice                       ▾ ]   │
+│  Model    [     Seedance 2.0 V2V  (v2v)  ▾ ]   │
 │  Output   [ 1080p                        ▾ ]   │
+│           [ ] Raw — send uncapped              │
 │  In       [    1 ]   Out  [  240 ]             │
 │                                                │
 │  Limits          Sent          Returned        │
 │  Resolution      3840x2160     1080p     ◀amber│
 │  Frame rate      25            24        ◀amber│
 │  Duration        17.3s         10.0s     ◀amber│
+│  Upload size     ~130 MB       over cap  ◀amber│
 │                                                │
 │        [ Settings... ]   [ Cancel ]  [ Send ]  │
 └────────────────────────────────────────────────┘
@@ -68,11 +70,30 @@ Batch schematic.
 
 ## Services
 
-| Service | Model | Input | Returns |
+| Service | Models | Input | Returns |
 |---|---|---|---|
-| Google *(default)* | Gemini Omni 1.2 / 1.1 Flash | ≤ 10 s | 360p–4K, 24 fps |
+| Venice *(default)* | most vendors, fetched live | ≤ model max | per model |
+| Google | Gemini Omni 1.2 / 1.1 Flash | ≤ 10 s | 360p–4K, 24 fps |
 | Runway | Gen-4 Aleph | 2–30 s, ≤ 30 fps | source res to 1080p |
 | Runway | Ruby — SDR to 16-bit HDR | no prompt | EXR, ProRes HDR, or MP4 |
+
+**Venice** reaches most vendors' models through one key. The model list is
+fetched from `GET /models?type=video` rather than hardcoded, and filtered to
+those that take an input video — video-to-video, edit and upscale. The
+dropdown groups them by vendor:
+
+```
+Model  [ ByteDance                        ]
+       [     Seedance 2.0 V2V    (v2v)    ]
+       [ Kuaishou                         ]
+       [     Kling O3 Pro Edit   (edit)   ]
+       [ Topaz                            ]
+       [     Starlight Upscale (upscale)  ]
+```
+
+Venice takes the plate inline as base64, so the window shows the estimated
+upload size and blocks past a cap (25 MB by default, `venice_max_mb` in
+config). **Raw — send uncapped** overrides it per job.
 
 - Runway clips are sent inline and must be under 16 MB.
 - Ruby needs a Runway Max or Enterprise plan, and its EXRs are linear
@@ -81,12 +102,12 @@ Batch schematic.
 
 ## Settings
 
-**Settings...** in the Edit window holds both API keys, the output folder, an
-export preset override and a CA bundle override. Stored in
+**Settings...** in the Edit window holds all three API keys, the output
+folder, an export preset override and a CA bundle override. Stored in
 `~/.config/flame-io-gen/config.json`, mode 600.
 
-A facility-wide key set in `FLAME_IOGEN_GOOGLE_KEY` or
-`FLAME_IOGEN_RUNWAY_KEY` overrides the file.
+A facility-wide key set in `FLAME_IOGEN_VENICE_KEY`,
+`FLAME_IOGEN_GOOGLE_KEY` or `FLAME_IOGEN_RUNWAY_KEY` overrides the file.
 
 ## Output
 
