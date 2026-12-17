@@ -3,8 +3,14 @@ try:
     from PySide6 import QtWidgets
 except ImportError:
     from PySide2 import QtWidgets
-from . import models as M
-from . import compat
+try:
+    from . import models as M
+    from . import compat
+except ImportError:            # Flame imported this file as a loose module
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    import models as M
+    import compat
 
 def ask_key(label="Gemini"):
     k, ok = QtWidgets.QInputDialog.getText(None, f"{label} API key", f"Paste your {label} API key:",

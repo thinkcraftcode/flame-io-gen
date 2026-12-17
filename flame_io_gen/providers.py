@@ -1,7 +1,12 @@
 """Service registry. Each provider exposes the same five calls, so the dialog,
 limits panel and Batch import never change. Google is the default."""
 import json, time, base64, pathlib, urllib.request
-from . import models as G, client as GC
+try:
+    from . import models as G, client as GC
+except ImportError:            # Flame imported this file as a loose module
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    import models as G, client as GC
 
 def _req(url, data=None, headers=None, method=None):
     r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)

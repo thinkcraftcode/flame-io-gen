@@ -1,4 +1,9 @@
-"""Flame entry points.
+"""The menu actions themselves.
+
+Registration lives in flame_io_gen_hook.py, one level up — Flame only finds
+get_*_custom_ui_actions in a top-level .py file. This module deliberately does
+NOT define those names, so Flame importing it standalone registers nothing
+twice.
 
 Everything that touches the network runs on a worker thread so Flame stays
 usable; everything that touches Flame goes back through compat.on_main_thread.
@@ -7,14 +12,26 @@ from __future__ import annotations
 import pathlib, threading, time, traceback
 
 import flame                                   # noqa: F401  (present in Flame)
-from . import compat, config
-
-# dialog is imported lazily, inside the actions. It pulls in PySide, and if
-# that import fails at module load the whole package fails to register and
-# Flame shows no menu at all. Deferred, a PySide problem costs one action.
-from .providers import PROVIDERS
+try:
+    from . import compat, config
+    from .providers import PROVIDERS
+except ImportError:            # Flame imported this file as a loose module
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    import compat, config
+    from providers import PROVIDERS
 
 MIN_SUPPORTED = (2026, 2)
+
+
+def _dialog():
+    """Imported on use, not on load. It pulls in PySide, and a PySide failure
+    at load time would cost the whole menu instead of one action."""
+    try:
+        from . import dialog
+    except ImportError:
+        import dialog                                  # loose-module fallback
+    return dialog
 
 
 def _run_job(clip, opts, cfg):
@@ -48,7 +65,7 @@ def _run_job(clip, opts, cfg):
 
 
 def _launch(selection):
-    from . import dialog
+    dialog = _dialog()
     cfg = config.load()
     clip = selection[0]
 
@@ -84,8 +101,7 @@ def _self_test(selection):
     except Exception:
         compat.notify("Self test printed to the shell", "info", 10)
     try:
-        from . import dialog
-        dialog.show_report(report)
+        _dialog().show_report(report)
     except Exception:
         pass                 # the report is already printed and on disk
 
@@ -103,7 +119,7 @@ def _always(selection):
     return True
 
 
-def _actions():
+def menu():
     return [{
         "name": "AI",
         "actions": [
@@ -112,10 +128,3 @@ def _actions():
         ],
     }]
 
-
-def get_batch_custom_ui_actions():
-    return _actions()
-
-
-def get_media_panel_custom_ui_actions():
-    return _actions()

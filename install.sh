@@ -16,6 +16,7 @@
 set -euo pipefail
 
 PKG="flame_io_gen"
+HOOK="flame_io_gen_hook.py"     # must land at the top level of the hook folder
 REPO="https://github.com/thinkcraftcode/flame-io-gen"
 BRANCH="${BRANCH:-main}"
 # Flame's launch environment does not always export USER, and set -u turns
@@ -96,8 +97,20 @@ rm -rf "${DEST:?}/$PKG"
 cp -R "$SRC" "$DEST/$PKG"
 find "$DEST/$PKG" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
+# The hook entry point goes beside the package, not inside it: Flame only looks
+# for get_*_custom_ui_actions in .py files at the top level of this folder.
+HOOK_SRC="$(dirname "$SRC")/$HOOK"
+[ -f "$HOOK_SRC" ] || HOOK_SRC="$(find "$(dirname "$SRC")" -maxdepth 2 -name "$HOOK" 2>/dev/null | head -1)"
+if [ -n "$HOOK_SRC" ] && [ -f "$HOOK_SRC" ]; then
+  cp "$HOOK_SRC" "$DEST/$HOOK"
+else
+  echo "WARNING: $HOOK not found — Flame will show no menu without it." >&2
+fi
+
 echo
-echo "Installed to $DEST/$PKG"
+echo "Installed:"
+echo "  $DEST/$HOOK      <- the hook Flame reads"
+echo "  $DEST/$PKG/      <- the package"
 if [ "${FALLBACK:-0}" = "1" ]; then
   echo
   echo "No writable Flame python folder was found, so it went to a private one."

@@ -88,6 +88,49 @@ report = compat.probe(_FakeClip())
 check("probe mentions the preset", "H.264 preset" in report)
 check("probe reports the clip", "selected clip type" in report)
 
+print("\nhook registration — the thing that was silently failing")
+import importlib, subprocess                                  # noqa: E402
+
+hook = importlib.import_module("flame_io_gen_hook")
+check("flame_io_gen_hook imports", hook is not None)
+check("exposes get_batch_custom_ui_actions",
+      callable(getattr(hook, "get_batch_custom_ui_actions", None)))
+check("exposes get_media_panel_custom_ui_actions",
+      callable(getattr(hook, "get_media_panel_custom_ui_actions", None)))
+check("package imported cleanly (no fallback menu)", hook._ERROR is None,
+      (hook._ERROR or "").splitlines()[-1] if hook._ERROR else "")
+
+menu = hook.get_batch_custom_ui_actions()
+check("menu is a list of one group", isinstance(menu, list) and len(menu) == 1)
+check("group is named AI", menu[0]["name"] == "AI", menu[0]["name"])
+names = [a["name"] for a in menu[0]["actions"]]
+check("has Edit with AI...", "Edit with AI..." in names, str(names))
+check("has Run Self Test", "Run Self Test" in names, str(names))
+for a in menu[0]["actions"]:
+    check(f"{a['name']} has isVisible+execute",
+          callable(a.get("isVisible")) and callable(a.get("execute")))
+
+check("actions.py does NOT define the hook names",
+      not any(hasattr(importlib.import_module("flame_io_gen.actions"), n)
+              for n in ("get_batch_custom_ui_actions",
+                        "get_media_panel_custom_ui_actions")))
+
+print("\nloose-module import — how Flame actually scans the folder")
+# Flame imports each .py it finds as a top-level module. Relative imports die
+# there, which is exactly what hid the menu. Each module must survive it.
+for mod in ("compat", "models", "client", "config", "providers", "actions"):
+    r = subprocess.run(
+        [sys.executable, "-c",
+         "import sys,types;"
+         "f=types.ModuleType('flame');"
+         "f.PyClip=f.PyClipNode=type('C',(),{});"
+         "sys.modules['flame']=f;"
+         f"sys.path.insert(0,{str(ROOT / 'flame_io_gen')!r});"
+         f"import {mod}"],
+        capture_output=True, text=True)
+    check(f"{mod}.py imports standalone", r.returncode == 0,
+          r.stderr.strip().splitlines()[-1] if r.returncode else "")
+
 print()
 if FAILS:
     print(f"{len(FAILS)} FAILED: {', '.join(FAILS)}")

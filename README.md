@@ -115,8 +115,10 @@ whoever owns the plate.
 ## Layout
 
 ```
+flame_io_gen_hook.py   the hook Flame reads — must sit at the TOP LEVEL of the
+                       hook folder, beside the package, never inside it
 flame_io_gen/
-  hook.py        Flame menu entry points; runs the job on a worker thread
+  actions.py     the menu actions; runs the job on a worker thread
   compat.py      resolves the Flame API at runtime; version fallbacks; self test
   dialog.py      the options window (PySide6, PySide2 fallback)
   providers.py   one class per service — add a service here, nothing else changes
@@ -126,6 +128,21 @@ flame_io_gen/
 install.sh       no-admin installer
 tests/           offline checks — no Flame, no network, no keys needed
 ```
+
+## Why there is a loose .py beside the package
+
+Flame scans its hook folder and imports each `.py` it finds as a top-level
+module, looking for `get_batch_custom_ui_actions` and
+`get_media_panel_custom_ui_actions`. A package does not work for this: the
+relative imports fail when Flame imports its files standalone, and **Flame
+drops the hook without saying anything** — no menu, no error in the UI.
+
+So registration lives in `flame_io_gen_hook.py` at the top level, and every
+module inside the package also survives being imported standalone. Both are
+covered by the tests.
+
+To see what Flame thinks of a hook, launch it from a Terminal — import errors
+and `TabError`s print there and nowhere else.
 
 ## Tests
 
@@ -146,6 +163,7 @@ automatically.
 - [x] Confirm a no-admin install target on macOS (`/opt/Autodesk/shared/python`)
 - [x] Stop hardcoding the Flame API — runtime resolution plus a self test
 - [x] Offline test harness
+- [x] Get the menu to actually register (top-level hook file, not a package)
 - [ ] **Run Self Test on the 2027.2 box** and fix whatever reports MISSING
 - [ ] First successful round-trip in Flame (Google, short clip)
 - [ ] Verify the Omni edit request/response shape against Google's docs
