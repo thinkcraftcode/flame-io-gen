@@ -42,6 +42,19 @@ source object it will not accept, which makes the two easy to confuse.
 timeline selection a `PySegment`, so `export_clip` unwraps to the `PyClip`
 they carry and caches whichever source and call form worked.
 
+What decides a preset is the encoder profile it points at, from a real
+2027.2 listing:
+
+| Profile | Meaning |
+|---|---|
+| `HIGH / default.cdxprof`, `MAIN / *_apple_*` | consumer device profiles — permissive about frame rate, modest bitrate. **Prefer these.** |
+| `hdtv_*_*mbits` | AVCHD. Fixed frame-rate/resolution table; refuses 24.000p. |
+| `p2_*`, `*intra*`, `*class_*`, `rp2027`, LongG | broadcast acquisition codecs. Constrained *and* 100 Mbps+ — a Panasonic AVC-Ultra preset writes 26 MB for two seconds. |
+
+A pin is set automatically by whichever preset first produced a file, so
+`compat.pin_is_sane` drops one that scores below `PIN_FLOOR` rather than
+honouring a bad choice forever.
+
 Presets are judged by their XML contents, not their filename: Flame does not
 reliably name the codec in the file name, so a content check finds more
 candidates and identifies the profile. **AVCHD profiles are rejected.** They

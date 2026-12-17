@@ -178,6 +178,146 @@ check("a still-image codec is rejected", compat._score_preset(_tiff) == -1000)
 check("presets are never rewritten",
       not hasattr(compat, "sanitised_preset"))
 
+print("\nthe real preset list from a 2027.2 box ranks correctly")
+import tempfile as _rt, os as _ro
+_rr = _rt.mkdtemp()
+def _real_preset(rel, profile):
+    full = _ro.path.join(_rr, "presets/2027.2/export/presets/flame/movie_file", rel)
+    _ro.makedirs(_ro.path.dirname(full), exist_ok=True)
+    open(full, "w").write("<preset><codec>H.264</codec>"
+                          f"<pathSuffix>/profiles/x/{profile}</pathSuffix></preset>")
+    return full
+
+with _mock.patch.object(compat, "version", lambda: (2027, 2, 0)):
+    _apple = _real_preset("MP4/Apple TV (720p).xml",
+                          "MAIN main_apple_4_5mbits.cdxprof")
+    _ultra = _real_preset("Panasonic/Panasonic AVC-Ultra (2K).xml",
+                          "p2_2k_intra_422.cdxprof")
+    _qt720 = _real_preset("QuickTime/QuickTime (H.264 720p 8Mbits).xml",
+                          "hdtv_720p_8mbits.cdxprof")
+    _iphone_i = _real_preset("MP4/Apple iPhone (1080i).xml",
+                             "HIGH high_apple_5mbits.cdxprof")
+    s_apple, s_ultra = compat._score_preset(_apple), compat._score_preset(_ultra)
+    s_qt, s_int = compat._score_preset(_qt720), compat._score_preset(_iphone_i)
+
+    check("a permissive device profile wins", s_apple > s_ultra and s_apple > s_qt,
+          f"apple {s_apple}, ultra {s_ultra}, qt {s_qt}")
+    check("the broadcast intra codec that wrote 26MB ranks last",
+          s_ultra < s_qt and s_ultra < s_int, f"ultra {s_ultra}")
+    check("AVCHD ranks below a permissive profile", s_qt < s_apple)
+    check("interlaced ranks below progressive", s_int < s_apple)
+
+    check("a bad pin is dropped", compat.pin_is_sane(_ultra)[0] is False)
+    check("the reason names the score", "scores" in compat.pin_is_sane(_ultra)[1])
+    check("a good pin is kept", compat.pin_is_sane(_apple)[0] is True)
+    check("a pin that vanished is dropped",
+          compat.pin_is_sane("/nope/gone.xml")[0] is False)
+    check("no pin is fine", compat.pin_is_sane("")[0] is True)
+
+print("\nexport output folder")
+import tempfile as _tf
+with _tf.TemporaryDirectory() as _td:
+    j = config.job_dir({"work_dir": _td}, "job1")
+    check("job folder is created", j.is_dir())
+    check("writability is proven before Flame sees it", not (j / ".writable").exists())
+check("default output lives under Documents",
+      "Documents" in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
+check("the old home-directory path is migrated",
+      config.load()["work_dir"] not in config._OLD_WORK_DIRS)
+
+print("\npreset ranking basics")
+import tempfile as _tfp, os as _osp
+_pd = _tfp.mkdtemp()
+
+def _mkpreset(name, body):
+    path = _osp.path.join(_pd, name)
+    open(path, "w").write(body)
+    return path
+
+sc = compat._score_preset
+_permissive = _mkpreset("Apple TV (720p).xml",
+    "<p><codec>H.264</codec><pathSuffix>/x/main_apple_4_5mbits.cdxprof</pathSuffix></p>")
+_avchd = _mkpreset("QuickTime (H.264 720p 8Mbits).xml",
+    "<p><codec>H.264</codec><pathSuffix>/x/hdtv_720p_8mbits.cdxprof</pathSuffix></p>")
+_interlaced = _mkpreset("Apple iPhone (1080i).xml",
+    "<p><codec>H.264</codec><pathSuffix>/x/high_apple_5mbits.cdxprof</pathSuffix></p>")
+_proxy = _mkpreset("H.264 Proxy.xml",
+    "<p><codec>H.264</codec><pathSuffix>/x/default.cdxprof</pathSuffix></p>")
+_stills = _mkpreset("TIFF.xml", "<p><codec>TIFF</codec></p>")
+
+check("a still-image codec is rejected", sc(_stills) == -1000)
+check("a permissive profile beats a constrained one",
+      sc(_permissive) > sc(_avchd), f"{sc(_permissive)} vs {sc(_avchd)}")
+check("interlaced is never the top pick",
+      sc(_interlaced) < sc(_permissive),
+      f"{sc(_interlaced)} vs {sc(_permissive)}")
+check("proxy ranks below a normal device profile",
+      sc(_proxy) < sc(_permissive), f"{sc(_proxy)} vs {sc(_permissive)}")
+
+print("\ncodec ranking — H.264 first, other codecs as a fallback")
+import tempfile as _tf2, os as _os2
+_d2 = _tf2.mkdtemp()
+def _mk2(name, body):
+    path = _os2.path.join(_d2, name); open(path, "w").write(body); return path
+
+_h264 = _mk2("movie_h264.xml", "<p><codec>H.264</codec><profile>High</profile></p>")
+_avchd = _mk2("movie_avchd.xml",
+              "<p><codec>H.264</codec>"
+              "<pathSuffix>/profiles/x/Baseline_RIM_20Mbits.cdxprof</pathSuffix></p>")
+_prores = _mk2("movie_prores.xml", "<p><codec>Apple ProRes 422</codec></p>")
+_tiff = _mk2("movie_tiff.xml", "<p><codec>TIFF</codec></p>")
+
+check("plain H.264 ranks first",
+      compat._score_preset(_h264) > compat._score_preset(_prores))
+check("ProRes is usable, not rejected",
+      compat._score_preset(_prores) > -1000, str(compat._score_preset(_prores)))
+check("a constrained profile named only in a .cdxprof path is caught",
+      compat._score_preset(_avchd) < compat._score_preset(_h264),
+      f"{compat._score_preset(_avchd)} vs {compat._score_preset(_h264)}")
+check("even a constrained H.264 is tried before ProRes — it needs no "
+      "re-encoder",
+      compat._score_preset(_avchd) > compat._score_preset(_prores),
+      f"{compat._score_preset(_avchd)} vs {compat._score_preset(_prores)}")
+check("a still-image codec is rejected", compat._score_preset(_tiff) == -1000)
+check("presets are never rewritten",
+      not hasattr(compat, "sanitised_preset"))
+
+print("\nthe real preset list from a 2027.2 box ranks correctly")
+import tempfile as _rt, os as _ro
+_rr = _rt.mkdtemp()
+def _real_preset(rel, profile):
+    full = _ro.path.join(_rr, "presets/2027.2/export/presets/flame/movie_file", rel)
+    _ro.makedirs(_ro.path.dirname(full), exist_ok=True)
+    open(full, "w").write("<preset><codec>H.264</codec>"
+                          f"<pathSuffix>/profiles/x/{profile}</pathSuffix></preset>")
+    return full
+
+with _mock.patch.object(compat, "version", lambda: (2027, 2, 0)):
+    _apple = _real_preset("MP4/Apple TV (720p).xml",
+                          "MAIN main_apple_4_5mbits.cdxprof")
+    _ultra = _real_preset("Panasonic/Panasonic AVC-Ultra (2K).xml",
+                          "p2_2k_intra_422.cdxprof")
+    _qt720 = _real_preset("QuickTime/QuickTime (H.264 720p 8Mbits).xml",
+                          "hdtv_720p_8mbits.cdxprof")
+    _iphone_i = _real_preset("MP4/Apple iPhone (1080i).xml",
+                             "HIGH high_apple_5mbits.cdxprof")
+    s_apple, s_ultra = compat._score_preset(_apple), compat._score_preset(_ultra)
+    s_qt, s_int = compat._score_preset(_qt720), compat._score_preset(_iphone_i)
+
+    check("a permissive device profile wins", s_apple > s_ultra and s_apple > s_qt,
+          f"apple {s_apple}, ultra {s_ultra}, qt {s_qt}")
+    check("the broadcast intra codec that wrote 26MB ranks last",
+          s_ultra < s_qt and s_ultra < s_int, f"ultra {s_ultra}")
+    check("AVCHD ranks below a permissive profile", s_qt < s_apple)
+    check("interlaced ranks below progressive", s_int < s_apple)
+
+    check("a bad pin is dropped", compat.pin_is_sane(_ultra)[0] is False)
+    check("the reason names the score", "scores" in compat.pin_is_sane(_ultra)[1])
+    check("a good pin is kept", compat.pin_is_sane(_apple)[0] is True)
+    check("a pin that vanished is dropped",
+          compat.pin_is_sane("/nope/gone.xml")[0] is False)
+    check("no pin is fine", compat.pin_is_sane("")[0] is True)
+
 print("\nexport output folder")
 import tempfile as _tf
 with _tf.TemporaryDirectory() as _td:
@@ -198,42 +338,16 @@ def _mkpreset(name, body):
     open(path, "w").write(body)
     return path
 
-_PLAIN = "<preset><codec>H.264</codec><profile>High</profile></preset>"
 _AVCHD = "<preset><codec>H.264</codec><profile>H264_AVCHD_20</profile></preset>"
 
-sc = compat._score_preset
-cases = [
-    ("QuickTime (H.264 1080i 10Mbits).xml",             "interlaced", _PLAIN),
-    ("QuickTime (H.264 Source Resolution 50Mbits).xml", "source res", _PLAIN),
-    ("QuickTime (H.264 1080p 50Mbits).xml",             "locked 1080p", _PLAIN),
-    ("QuickTime (H.264 Proxy 2Mbits).xml",              "proxy", _PLAIN),
-    ("QuickTime (TIFF).xml",                            "still images",
-     "<preset><codec>TIFF</codec></preset>"),
-    ("QuickTime (H.264 720p 8Mbits).xml",               "avchd 720p", _AVCHD),
-]
-scores = {label: sc(_mkpreset(name, body)) for name, label, body in cases}
-check("a still-image codec is rejected", scores["still images"] == -1000)
-check("source res beats locked 1080p",
-      scores["source res"] > scores["locked 1080p"],
-      f"{scores['source res']} vs {scores['locked 1080p']}")
-check("locked progressive beats interlaced",
-      scores["locked 1080p"] > scores["interlaced"],
-      f"{scores['locked 1080p']} vs {scores['interlaced']}")
-check("interlaced is never the top pick",
-      scores["interlaced"] < max(v for v in scores.values() if v > -1000),
-      str(scores))
-check("proxy ranks low", scores["proxy"] < scores["source res"])
-check("AVCHD loses to a plain H.264 profile",
-      scores["avchd 720p"] < scores["locked 1080p"],
-      f"{scores['avchd 720p']} vs {scores['locked 1080p']}")
-check("AVCHD even loses to interlaced — it refuses ordinary 24.000p plates",
-      scores["avchd 720p"] < scores["interlaced"],
-      f"{scores['avchd 720p']} vs {scores['interlaced']}")
 check("codec is read from the XML, not the filename",
       "AVCHD" in compat.preset_codec(_mkpreset("anything.xml", _AVCHD)),
       compat.preset_codec(_mkpreset("anything.xml", _AVCHD)))
-check("a preset that only names its codec inside is still found",
-      sc(_mkpreset("QuickTime (Movie).xml", _PLAIN)) > -1000)
+check("a preset that names its codec only inside is still found",
+      compat._score_preset(_mkpreset(
+          "QuickTime (Movie).xml",
+          "<p><codec>H.264</codec>"
+          "<pathSuffix>/x/default.cdxprof</pathSuffix></p>")) > -1000)
 
 print("\nTLS — verification must never be silently disabled")
 from flame_io_gen import net as _net

@@ -148,6 +148,14 @@ def _launch(selection):
             f"{exc}\n\nChange it in Settings...")
         return
 
+    ok_pin, why_pin = compat.pin_is_sane(cfg.get("export_preset", ""))
+    if not ok_pin:
+        compat.notify(f"Flame: unpinning the export preset — {why_pin}",
+                      "warning", 10)
+        cfg["export_preset"] = ""
+        cfg["export_combo"] = ""
+        config.save(cfg)
+
     compat.notify("Flame: exporting")
     try:
         def _remember(combo, used_preset):

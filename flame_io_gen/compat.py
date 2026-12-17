@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "b08660c (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "62660ac (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -127,6 +127,41 @@ def _preset_text(path: str) -> str:
         return ""
 
 
+# Scoring is based on a real listing from a 2027.2 box. What matters is the
+# encoder profile the preset points at, not its name:
+#
+#   HIGH / default.cdxprof, MAIN / *_apple_*   consumer device profiles,
+#                                              permissive about frame rate
+#   hdtv_*_*mbits                              AVCHD — fixed rate/size table
+#   p2_*, *intra*, *class_*, rp2027, LongG     broadcast acquisition codecs,
+#                                              constrained and 100 Mbps+
+#
+# A Panasonic AVC-Ultra preset exports a 26 MB file for two seconds and still
+# refuses some frame rates, which is the worst of both.
+_PERMISSIVE = ("default.cdxprof", "_apple_", ">high<", "profile>high",
+               "main_apple", "high_apple")
+_CONSTRAINED = ("avchd", "baseline_rim", "p2_", "intra", "long_gop", "longg",
+                "class_", "rp2027", "xdcam", "avc-ultra", "avcultra",
+                "blu-ray", "bluray", "dvcpro", "hdtv_")
+_BIG_RASTER = ("(2k)", "(4k)", "2160", "4096", "3840", "_2k_", "_4k_")
+
+
+def _version_tag() -> str:
+    v = version()
+    return f"{v[0]}.{v[1]}" if v[0] else ""
+
+
+def _preset_text(path: str) -> str:
+    """The preset's own XML, lowercased. Cheap: these files are small."""
+    try:
+        if os.path.getsize(path) > 400_000:
+            return ""
+        with open(path, "r", errors="replace") as fh:
+            return fh.read().lower()
+    except Exception:
+        return ""
+
+
 # Flame stores the real encoder profile in a .cdxprof the preset only points
 # at, so the preset XML can contain no hint of AVCHD while using it. These
 # profile names are the ones that carry a fixed frame-rate/resolution table.
@@ -135,66 +170,41 @@ _CONSTRAINED_PROFILES = ("avchd", "baseline_rim", "blu-ray", "bluray",
 
 
 def _score_preset(path: str) -> int:
-    """Higher is better. What a generative model wants is progressive, source
-    resolution and a high bitrate; what it must not get is interlaced, and
-    what it must not be is a constrained delivery profile."""
+    """Higher is better. Wanted: an unconstrained H.264 device profile at a
+    sane raster, progressive, small enough to upload."""
     name = os.path.basename(path).lower()
     body = _preset_text(path)
     haystack = name + " " + body
 
-    # H.264 is preferred because every service accepts it, but it is not
-    # required: when every H.264 profile on the box refuses the plate's frame
-    # rate, a ProRes or DNxHD MOV still gets the job done.
     is_h264 = any(h in haystack for h in ("h.264", "h264"))
     other_codec = any(c in haystack for c in
-                      ("prores", "dnxhd", "dnxhr", "h.265", "hevc", "mpeg-4",
+                      ("prores", "dnxhr", "dnxhd", "h.265", "hevc", "mpeg-4",
                        "mpeg4", "photo-jpeg", "photojpeg", "motion jpeg"))
     if not is_h264 and not other_codec:
         return -1000
 
-    # Non-H.264 only after every H.264 preset has been tried: it exports fine
-    # but is far too large to send without a re-encoder, which a box without
-    # admin rights may not have.
+    # Non-H.264 only after every H.264 preset: it exports fine but is far too
+    # large to send without a re-encoder, which a locked-down box may lack.
     score = 0 if is_h264 else -900
 
-    # AVCHD is a delivery profile with a fixed table of allowed frame rate and
-    # resolution pairs. It rejects 24.000p at 1280x720 outright, which is a
-    # perfectly ordinary plate, with "Unsupported combination of frame rate
-    # and resolution for selected codec and profile".
-    if any(pfx in haystack for pfx in _CONSTRAINED_PROFILES):
-        score -= 700
-    if "high" in body and "profile" in body:
-        score += 50                   # unconstrained H.264 High
+    if any(marker in haystack for marker in _PERMISSIVE):
+        score += 600            # accepts ordinary frame rates, modest bitrate
+    if any(marker in haystack for marker in _CONSTRAINED):
+        score -= 800            # fixed frame-rate tables, or 100 Mbps+
+    if any(i in name for i in _INTERLACED):
+        score -= 500
+    if any(r in name for r in _BIG_RASTER):
+        score -= 300            # the services cap at 1080p anyway
 
-    # A preset from any folder other than the running version's is a hazard —
-    # Flame rejects a mismatched preset with "Wrong input type". The tag comes
-    # from whatever version Flame reports, so this needs no maintenance.
     tag = _version_tag()
     if tag:
         if f"/{tag}" in path or f"/{tag}." in path:
             score += 1000
         elif "/presets/20" in path:
-            score -= 800              # clearly another version's folder
+            score -= 800        # another version's folder: Flame rejects it
 
-    if any(i in name for i in _INTERLACED):
-        score -= 500                      # fields would survive into the upload
-    if "source" in name or "same as source" in name:
-        score += 300                      # no forced resize
-    elif any(r in name for r in _LOCKED_RES):
-        score -= 100                      # locked to a delivery raster
-
-    if "p" in name.replace("mbits", ""):  # progressive marker, weak signal
-        score += 10
-
-    digits, mbits = "", 0                 # highest bitrate wins ties
-    for ch in name:
-        if ch.isdigit():
-            digits += ch
-        else:
-            if digits and ch == "m":
-                mbits = max(mbits, int(digits))
-            digits = ""
-    score += min(mbits, 200)
+    if path.lower().endswith(".xml") and "/mp4/" in path.lower():
+        score += 100            # an .mp4 is what every service wants
 
     if "proxy" in name or "thumbnail" in name:
         score -= 300
@@ -245,6 +255,29 @@ def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
     ranked = sorted(found.items(), key=lambda kv: (-kv[1], kv[0]))
     out = [(sc, pa) for pa, sc in ranked]
     return out[:limit] if limit else out
+
+
+PIN_FLOOR = 500          # below this a pinned preset is not worth keeping
+
+
+def pin_is_sane(path: str) -> tuple[bool, str]:
+    """Whether a pinned preset still deserves to be pinned.
+
+    A pin is set automatically by whichever preset first produced a file, and
+    an early version of the ranking pinned a Panasonic broadcast codec that
+    writes 26 MB for two seconds. A pin that now scores badly is dropped
+    rather than honoured forever.
+    """
+    if not path:
+        return True, ""
+    if not os.path.isfile(path):
+        return False, "the pinned preset no longer exists"
+    score = _score_preset(path)
+    if score < PIN_FLOOR:
+        return False, (f"the pinned preset scores {score} "
+                       f"({preset_codec(path)}) — below the bar for a usable "
+                       "upload")
+    return True, ""
 
 
 def find_movie_preset() -> str | None:
