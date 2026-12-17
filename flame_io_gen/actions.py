@@ -34,13 +34,13 @@ def _dialog():
     return dialog
 
 
-def _run_job(clip, opts, cfg):
-    job = pathlib.Path(cfg["work_dir"]) / time.strftime("%Y%m%d_%H%M%S")
-    job.mkdir(parents=True, exist_ok=True)
-
+def _run_job(src, job, opts, cfg):
+    """Network half of the job. Runs on a worker thread, and therefore must
+    never touch Flame — the export already happened on the main thread, and
+    the import back is marshalled there by compat.import_to_batch."""
     prov = PROVIDERS[opts["service"]]
     key = cfg[prov.key_name]
-    stage = {"name": "starting"}
+    stage = {"name": prov.label.split()[0]}
 
     def say(msg, where=None):
         if where:
@@ -48,10 +48,7 @@ def _run_job(clip, opts, cfg):
         compat.notify(f"{stage['name']}: {msg}")
 
     try:
-        say("exporting from Flame", "Flame")
-        src = compat.export_clip(clip, str(job))
-
-        say("uploading", prov.label.split()[0])
+        say("uploading")
         kw = {"w": opts["w"], "h": opts["h"], "out_format": opts.get("out_format")} \
             if opts["service"] == "runway" else {}
         uri, dl_key = prov.run(key, opts["model"], src, opts["prompt"],
@@ -96,7 +93,26 @@ def _launch(selection):
             return
         config.save(cfg)
 
-    threading.Thread(target=_run_job, args=(clip, opts, cfg), daemon=True).start()
+    # The export happens HERE, on the main thread, before any thread starts.
+    # Flame's exporter drives a progress dialog; running it on a worker thread
+    # aborts the application. It is quick, so the brief block is the price of
+    # not losing the artist's session.
+    job = pathlib.Path(cfg["work_dir"]) / time.strftime("%Y%m%d_%H%M%S")
+    job.mkdir(parents=True, exist_ok=True)
+    compat.notify("Flame: exporting")
+    try:
+        src = compat.export_clip(clip, str(job))
+    except Exception as exc:
+        compat.notify(f"Flame: export failed: {exc}", "error", 12)
+        (job / "error.log").write_text("stage: Flame export\n"
+                                       f"build: {compat.BUILD}\n\n"
+                                       + traceback.format_exc())
+        _dialog().show_report(f"Export failed\n\n{exc}")
+        return
+
+    # Only the network half runs off-thread.
+    threading.Thread(target=_run_job, args=(src, job, opts, cfg),
+                     daemon=True).start()
 
 
 def _self_test(selection):

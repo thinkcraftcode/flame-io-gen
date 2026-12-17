@@ -14,9 +14,9 @@ Rule for anything added here: never raise into Flame's UI thread. A hook that
 throws on load can get the whole package ignored.
 """
 from __future__ import annotations
-import os, glob, traceback
+import os, glob, threading, traceback
 
-BUILD = "ebd0125 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "88a9f29 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -59,18 +59,33 @@ def at_least(major: int, minor: int = 0) -> bool:
     return v[0] > major or (v[0] == major and v[1] >= minor)
 
 
+# --- threads --------------------------------------------------------------
+# Flame's UI, Qt and the macOS main menu may only be touched from the main
+# thread. Doing otherwise does not raise a Python error — it aborts the whole
+# application with NSInternalInconsistencyException and the artist loses their
+# session. Anything that can reach the UI goes through on_main_thread.
+def is_main_thread() -> bool:
+    return threading.current_thread() is threading.main_thread()
+
+
 # --- talking to the artist ----------------------------------------------
 def notify(message: str, kind: str = "info", seconds: int = 6) -> None:
-    """Status line in Flame's console. Never raises."""
-    try:
-        msgs = getattr(flame, "messages", None)
-        show = getattr(msgs, "show_in_console", None) if msgs else None
-        if callable(show):
-            show(message, kind, seconds)
-            return
-    except Exception:
-        pass
+    """Status line in Flame's console. Never raises, always main-thread."""
     print(f"[flame-io-gen] {message}")
+
+    def _show():
+        try:
+            msgs = getattr(flame, "messages", None)
+            show = getattr(msgs, "show_in_console", None) if msgs else None
+            if callable(show):
+                show(message, kind, seconds)
+        except Exception:
+            pass
+
+    if is_main_thread():
+        _show()
+    else:
+        on_main_thread(_show)
 
 
 def on_main_thread(fn) -> None:
@@ -273,10 +288,21 @@ def exporter_attributes() -> list[str]:
 def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
 
+    MUST run on Flame's main thread. The exporter raises a progress dialog,
+    which updates the macOS application menu; from a worker thread that is an
+    'API misuse' NSException and Flame aborts with SIGABRT, losing the
+    artist's session. Calling this off the main thread is refused outright
+    rather than risking that.
+
     Flame answers "Wrong input type. Check values property for help." for both
     a source it will not take and a preset from another version's folder, so
     on failure this reports exactly what it tried.
     """
+    if flame is not None and not is_main_thread():
+        raise RuntimeError(
+            "export_clip must run on Flame's main thread — exporting from a "
+            "worker thread crashes Flame. This is a bug in the caller.")
+
     preset = preset or find_movie_preset()
     if not preset:
         raise RuntimeError(

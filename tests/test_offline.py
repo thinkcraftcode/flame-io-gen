@@ -132,6 +132,53 @@ check("the 1080i preset Flame offered first is not the winner",
       str(scores))
 check("proxy ranks low", scores["proxy"] < scores["source res"])
 
+print("\nthread safety — this class of bug ABORTS Flame, it does not raise")
+import ast as _ast, threading as _th
+
+src = (ROOT / "flame_io_gen" / "actions.py").read_text()
+tree = _ast.parse(src)
+fns = {n.name: n for n in _ast.walk(tree) if isinstance(n, _ast.FunctionDef)}
+
+def calls_in(fn):
+    out = set()
+    for n in _ast.walk(fn):
+        if isinstance(n, _ast.Call):
+            f = n.func
+            if isinstance(f, _ast.Attribute):
+                out.add(f.attr)
+            elif isinstance(f, _ast.Name):
+                out.add(f.id)
+    return out
+
+worker = calls_in(fns["_run_job"])
+check("_run_job never exports (that crashed Flame)",
+      "export_clip" not in worker, str(sorted(worker)))
+check("_run_job imports back via the main-thread marshaller",
+      "import_to_batch" in worker, str(sorted(worker)))
+check("_launch does the export itself, on the main thread",
+      "export_clip" in calls_in(fns["_launch"]))
+launch_src = _ast.get_source_segment(src, fns["_launch"]) or ""
+check("export precedes the thread start in _launch",
+      launch_src.index("export_clip") < launch_src.index("Thread("))
+
+err = {}
+def _offthread():
+    try:
+        compat.export_clip(object(), "/tmp/nope")
+    except Exception as exc:
+        err["msg"] = str(exc)
+t = _th.Thread(target=_offthread); t.start(); t.join()
+check("export_clip refuses to run off the main thread",
+      "main thread" in err.get("msg", ""), err.get("msg", "no error raised"))
+
+marshalled = []
+_real = compat.on_main_thread
+compat.on_main_thread = lambda fn: marshalled.append(fn)
+t = _th.Thread(target=lambda: compat.notify("from a worker")); t.start(); t.join()
+compat.on_main_thread = _real
+check("notify from a worker is marshalled to the main thread",
+      len(marshalled) == 1, str(len(marshalled)))
+
 print("\nhook registration — the thing that was silently failing")
 import importlib, subprocess                                  # noqa: E402
 

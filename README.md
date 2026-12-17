@@ -177,6 +177,27 @@ debugging Google's API before the traceback showed the call had never left
 Flame. Status messages are now labelled by stage, and the export path can be
 tested on its own.
 
+## The main-thread rule
+
+**Flame's API may only be touched from Flame's main thread.** Breaking this
+does not raise a Python exception you can catch — Flame aborts with SIGABRT
+and the artist loses their session. It cost one crash on a live project here:
+`PyExporter.export()` drives a progress dialog, which updates the macOS
+application menu, which from a worker thread is an `NSInternalInconsistency`
+"API misuse" abort.
+
+So the split is:
+
+| Runs where | What |
+|---|---|
+| main thread | the dialog, `export_clip`, importing the result back |
+| worker thread | upload, generate, download — network only, never Flame |
+
+`compat.export_clip` refuses to run off the main thread rather than risk it,
+`compat.notify` marshals itself across, and `compat.import_to_batch` goes
+through `schedule_idle_event`. The test suite asserts the split statically,
+so it cannot quietly regress.
+
 ## When a job fails
 
 `~/flame-io-gen-jobs/<timestamp>/error.log` holds the traceback **and every
