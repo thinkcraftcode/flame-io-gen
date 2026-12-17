@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # flame-io-gen installer — no admin rights needed.
 #
-# The repo is PRIVATE, so raw.githubusercontent.com returns 404 without a
-# token. Install by cloning first:
+#   curl -fsSL https://raw.githubusercontent.com/thinkcraftcode/flame-io-gen/main/install.sh | bash
 #
-#   git clone https://github.com/thinkcraftcode/flame-io-gen.git
-#   cd flame-io-gen && ./install.sh
+# or from a clone:
 #
-# On a headless box with no git credentials, set a personal access token:
+#   git clone https://github.com/thinkcraftcode/flame-io-gen.git && cd flame-io-gen && ./install.sh
+#
+# Should the repo ever go private again, gh or a GITHUB_TOKEN still work:
 #
 #   GITHUB_TOKEN=ghp_xxx ./install.sh
 #
@@ -50,36 +50,40 @@ if [ -z "$DEST" ]; then
 fi
 
 # --- fetch ------------------------------------------------------------------
-# Private repo, so an unauthenticated download is not an option. Order:
-# a clone we are already sitting in, then gh, then a token, then give up with
-# instructions rather than a bare 404.
+# Order: a clone we are already sitting in, then an anonymous tarball (the
+# repo is public), then gh, then a token. The authenticated paths stay so this
+# keeps working if the repo is ever made private again.
 SRC=""
 if [ -d "$PKG" ]; then
   SRC="$(pwd)/$PKG"
 else
   TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  echo "Fetching $REPO ($BRANCH)..."
+  curl -fsSL "$REPO/archive/refs/heads/$BRANCH.tar.gz" 2>/dev/null \
+    | tar -xz -C "$TMP" 2>/dev/null || true
+  SRC="$(find "$TMP" -maxdepth 3 -type d -name "$PKG" 2>/dev/null | head -1)"
+
+  if [ -z "$SRC" ] && command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     echo "Fetching with gh..."
     gh repo clone "thinkcraftcode/flame-io-gen" "$TMP/repo" -- --depth 1 --branch "$BRANCH" >/dev/null 2>&1 || true
-  elif [ -n "${GITHUB_TOKEN:-}" ]; then
+  fi
+  if [ -z "$SRC" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
     echo "Fetching with GITHUB_TOKEN..."
     curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
          "https://api.github.com/repos/thinkcraftcode/flame-io-gen/tarball/$BRANCH" \
       | tar -xz -C "$TMP" || true
   fi
-  SRC="$(find "$TMP" -maxdepth 3 -type d -name "$PKG" 2>/dev/null | head -1)"
+  [ -n "$SRC" ] || SRC="$(find "$TMP" -maxdepth 3 -type d -name "$PKG" 2>/dev/null | head -1)"
 fi
 
 if [ -z "$SRC" ]; then
   cat >&2 <<MSG
 
-Could not fetch $PKG. The repository is private, so there is no anonymous
-download. Do this instead:
+Could not fetch $PKG. Try cloning instead:
 
-    git clone $REPO.git
-    cd flame-io-gen && ./install.sh
+    git clone $REPO.git && cd flame-io-gen && ./install.sh
 
-Or, with a personal access token:
+If the repo is private, use a personal access token:
 
     GITHUB_TOKEN=ghp_xxx ./install.sh
 
