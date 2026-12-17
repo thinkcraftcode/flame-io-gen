@@ -246,6 +246,22 @@ check("an SSL error gets an actionable explanation",
 check("a non-SSL error is passed through unchanged",
       _net.explain(Exception("boom")) == "boom")
 
+print("\ntranscode — Flame's export is normalised before it is sent")
+from flame_io_gen import transcode as _tc
+check("target height clamps to the source", _tc.target_height("4k", 1080) == 1080)
+check("a smaller target is honoured", _tc.target_height("720p", 2160) == 720)
+check("'source' leaves the frame alone", _tc.target_height("source", 1080) is None)
+check("an unknown label leaves the frame alone",
+      _tc.target_height("weird", 1080) is None)
+import tempfile as _tct, os as _tco
+_tmp = _tct.mkdtemp()
+_fake = _tco.path.join(_tmp, "in.mov")
+open(_fake, "wb").write(b"\x00\x00\x00\x20ftypqt  " + b"z" * 9000)
+_out, _note = _tc.to_h264(_fake, _tco.path.join(_tmp, "out.mp4"))
+check("a file ffmpeg cannot read is passed through, not lost",
+      _tco.path.exists(str(_out)), f"{_out} / {_note}")
+check("the reason is explained", bool(_note), _note)
+
 print("\nthread safety — this class of bug ABORTS Flame, it does not raise")
 import ast as _ast, threading as _th
 

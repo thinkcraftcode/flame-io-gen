@@ -88,6 +88,13 @@ Model  [ ByteDance — Seedance 2.0 V2V   (v2v)     ]
        [ Topaz — Starlight Upscale      (upscale) ]
 ```
 
+Flame's exports are re-encoded to H.264 before being sent. Its H.264 presets
+on a given box may all use constrained delivery profiles that refuse ordinary
+frame rates such as 24.000p, so Flame writes ProRes — which it can always
+produce — and ffmpeg normalises it. A 2-second 1080p ProRes MOV is about
+26 MB; the same clip as H.264 is under 1 MB. Needs `ffmpeg` on PATH; without
+it the export is sent as-is and the reason is reported.
+
 Venice takes the plate inline as base64, so the window shows the estimated
 upload size and blocks past a cap (25 MB by default, `venice_max_mb` in
 config). **Raw — send uncapped** overrides it per job.

@@ -69,6 +69,19 @@ export call. `compat.sanitised_preset` writes a flattened copy to
 `~/.config/flame-io-gen/presets/` — name patterns reduced to their last
 component, path patterns emptied. The original on disk is never touched.
 
+## Don't fight the presets — normalise afterwards
+
+A box's H.264 presets may all point at constrained delivery profiles (AVCHD,
+Baseline_RIM) that refuse 24.000p at any resolution, while accepting 23.976 —
+so the same preset looks like it works one day and not the next. Chasing a
+preset that satisfies both the codec and the service is a dead end.
+
+Instead `export_clip` walks the ranked presets until one writes a playable
+file, including non-H.264 codecs at a lower rank, and `transcode.to_h264`
+re-encodes the result with ffmpeg before anything is uploaded. ProRes has no
+frame-rate table, so Flame can always write it; ffmpeg turns 26 MB of it into
+under 1 MB of H.264 at the requested output height.
+
 ## TLS
 
 Flame's bundled Python does not read the macOS keychain, so https fails with

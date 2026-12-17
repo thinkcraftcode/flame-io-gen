@@ -13,12 +13,12 @@ import os, pathlib, threading, time, traceback
 
 import flame                                   # noqa: F401  (present in Flame)
 try:
-    from . import compat, config
+    from . import compat, config, transcode
     from .providers import PROVIDERS
 except ImportError:            # Flame imported this file as a loose module
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-    import compat, config
+    import compat, config, transcode
     from providers import PROVIDERS
 
 TARGET = (2027, 2)          # the only version this is built for
@@ -48,6 +48,20 @@ def _run_job(src, job, opts, cfg):
         compat.notify(f"{stage['name']}: {msg}")
 
     try:
+        # Flame may only be able to write a format with no frame-rate
+        # constraints — ProRes — which is far too large to send. Normalise to
+        # H.264 here, on the worker thread, before anything is uploaded.
+        src, note = transcode.to_h264(
+            src, pathlib.Path(job) / "upload.mp4",
+            resolution=opts.get("resolution"),
+            source_height=opts.get("h") or 1080,
+            on_status=say)
+        say(note)
+
+        ok, why = compat.playable(str(src))
+        if not ok:
+            raise RuntimeError(f"nothing usable to upload ({why})")
+
         say("uploading")
         kw = {"w": opts["w"], "h": opts["h"]}
         if opts["service"] == "runway":
