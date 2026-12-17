@@ -252,9 +252,19 @@ check("package imported cleanly (no fallback menu)", hook._ERROR is None,
 menu = hook.get_batch_custom_ui_actions()
 check("menu is a list of one group", isinstance(menu, list) and len(menu) == 1)
 check("group is named AI", menu[0]["name"] == "AI", menu[0]["name"])
-names = [a["name"] for a in menu[0]["actions"]]
-check("has Edit with AI...", "Edit with AI..." in names, str(names))
-check("has Run Self Test", "Run Self Test" in names, str(names))
+
+acts = {a["name"]: a for a in menu[0]["actions"]}
+check("Edit with AI is top level",
+      "Edit with AI..." in acts and "hierarchy" not in acts["Edit with AI..."])
+for t in ("Test Export Only", "Test Connection", "Run Self Test"):
+    check(f"{t} sits under Testing",
+          acts.get(t, {}).get("hierarchy") == ["Testing"],
+          str(acts.get(t, {}).get("hierarchy")))
+check("Edit with AI is ordered first",
+      acts["Edit with AI..."]["order"] == 1)
+check("testing entries are ordered",
+      [acts[t]["order"] for t in
+       ("Test Export Only", "Test Connection", "Run Self Test")] == [1, 2, 3])
 for a in menu[0]["actions"]:
     check(f"{a['name']} has isVisible+execute",
           callable(a.get("isVisible")) and callable(a.get("execute")))

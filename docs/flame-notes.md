@@ -1,0 +1,87 @@
+# Flame rules this code depends on
+
+Non-obvious constraints, stated as rules. Breaking any of them fails in a way
+that is hard to trace: silently, or by taking Flame down.
+
+## The hook must be a top-level .py file
+
+Flame scans its hook folder and imports each `.py` as a top-level module,
+looking for `get_batch_custom_ui_actions` and
+`get_media_panel_custom_ui_actions`. Put those inside a package and the
+relative imports fail on import; Flame then drops the hook with no menu and
+no error in the UI.
+
+`flame_io_gen_hook.py` is the only registration point. Every module inside
+the package also survives being imported standalone, because that is how
+Flame loads them.
+
+## Flame's API is main-thread only
+
+Breaking this does not raise a catchable exception — Flame aborts with
+SIGABRT and the artist loses their session. `PyExporter.export()` drives a
+progress dialog, which updates the macOS application menu, which off the main
+thread is an `NSInternalInconsistency` "API misuse" abort.
+
+| Main thread | Worker thread |
+|---|---|
+| the dialog, `export_clip`, importing the result | upload, generate, download |
+
+`compat.export_clip` refuses to run off the main thread, `compat.notify`
+marshals itself across, `compat.import_to_batch` goes through
+`schedule_idle_event`. The test suite asserts the split statically.
+
+## Export presets
+
+Nothing is pinned to a version number: the running version is read at runtime
+and presets are scored, strongly preferring that version's own folder. A
+preset from another version's folder is rejected by Flame with `Wrong input
+type. Check values property for help.` — the same message it gives for a
+source object it will not accept, which makes the two easy to confuse.
+
+`PyExporter` wants a `PyClip`. A Batch selection is a `PyClipNode` and a
+timeline selection a `PySegment`, so `export_clip` unwraps to the `PyClip`
+they carry and caches whichever source and call form worked.
+
+A preset also carries its own name and path patterns, which Flame expands
+into subdirectories under the output folder. When it cannot create one it
+raises a modal that blocks the export until someone clicks it, once per
+export call. `compat.sanitised_preset` writes a flattened copy to
+`~/.config/flame-io-gen/presets/` — name patterns reduced to their last
+component, path patterns emptied. The original on disk is never touched.
+
+## TLS
+
+Flame's bundled Python does not read the macOS keychain, so https fails with
+`unable to get local issuer certificate` until a CA bundle is found.
+`net.py` resolves one in order: `SSL_CERT_FILE`, the `ca_bundle` config
+value, certifi, `/etc/ssl/cert.pem`, then a bundle exported from the macOS
+keychains — the last being the only one that carries a corporate root from
+TLS-inspecting VPN software.
+
+Verification is never disabled, and a test asserts `CERT_NONE` appears
+nowhere. Client footage travels over these links.
+
+## Qt
+
+Flame ships PySide6. Its enums are strict: a bare int where Qt wants an enum
+raises `TypeError`, and inside Flame that surfaces as the menu item doing
+nothing at all. `dialog.py` resolves every enum by name with a PySide2
+fallback. `tests/test_dialog.py` builds the real window headless.
+
+## Reloading
+
+Python caches imported modules, so **Rescan Python Hooks** re-imports the
+top-level file but keeps the old `flame_io_gen.*` in memory — you reinstall,
+rescan, and keep running the previous code. The hook file purges its own
+package from `sys.modules` on load. `compat.BUILD` carries a git stamp that
+the self test prints, so the running code can always be identified; refresh
+it with `tools/stamp.py` before committing.
+
+## Debugging
+
+Launch Flame from a Terminal. Python import errors and `TabError`s print
+there and nowhere else.
+
+A failed job writes `~/Documents/flame-io-gen/<timestamp>/error.log` with the
+stage, the build, the traceback, and every API request and response with the
+key redacted.

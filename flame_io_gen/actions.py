@@ -272,17 +272,26 @@ def _guard(fn):
 
 
 def menu():
+    """One AI group: the real action at the top, testing in a submenu.
+
+    Flame 2023.2+ places an action inside a submenu via the "hierarchy" key
+    (a list of submenu names) and orders entries with "order". A Flame that
+    does not understand either key ignores it and shows the action at the
+    top level, so this degrades rather than breaking.
+    """
     return [{
         "name": "AI",
         "actions": [
-            {"name": "Edit with AI...", "isVisible": _is_clip,
-             "execute": _guard(_launch)},
-            {"name": "Test Export Only", "isVisible": _is_clip,
-             "execute": _guard(_test_export)},
-            {"name": "Test Connection",  "isVisible": _always,
-             "execute": _guard(_test_connection)},
-            {"name": "Run Self Test",   "isVisible": _always,
-             "execute": _guard(_self_test)},
+            {"name": "Edit with AI...", "order": 1,
+             "isVisible": _is_clip, "execute": _guard(_launch)},
+
+            {"name": "Test Export Only", "hierarchy": ["Testing"], "order": 1,
+             "isVisible": _is_clip, "execute": _guard(_test_export)},
+            {"name": "Test Connection", "hierarchy": ["Testing"], "order": 2,
+             "isVisible": _always, "execute": _guard(_test_connection)},
+            {"name": "Run Self Test", "hierarchy": ["Testing"], "order": 3,
+             "isVisible": _always, "execute": _guard(_self_test)},
         ],
     }]
+
 
