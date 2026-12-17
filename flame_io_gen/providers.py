@@ -103,7 +103,7 @@ class Runway:
             t = json.loads(_req(f"{self.API}/tasks/{task}", headers=self._h(key)))
             if t["status"] == "SUCCEEDED": return t["output"][0], key
             if t["status"] in ("FAILED", "CANCELLED"): raise RuntimeError(t.get("failure", t["status"]))
-            time.sleep(8)
+            time.sleep(10)
 
     def download(self, key, uri, dest):
         data = _req(uri)
@@ -129,7 +129,7 @@ class Venice:
     key_name, label = "venice_api_key", "Venice"
     API = "https://api.venice.ai/api/v1"
     DEFAULT_MAX_MB = 25          # encoded size; overridable in config
-    POLL_SECONDS = 8
+    POLL_SECONDS = 10
 
     # Venice model ids are prefixed by family. Map the known ones to a vendor
     # name; anything new falls back to its first id segment.
@@ -446,7 +446,7 @@ class Venice:
                 raise RuntimeError(f"Venice reports {state}: {str(status)[:300]}")
 
             waited = time.time() - started
-            if waited - last_told >= 30:
+            if waited - last_told >= 10:
                 last_told = waited
                 typical = (status or {}).get("average_execution_time")
                 eta = ""
