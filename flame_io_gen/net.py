@@ -135,12 +135,65 @@ def reset() -> None:
     _context, _source = None, "not resolved"
 
 
+# Every exchange is recorded so a failure can be written to the job log. An
+# HTTP error carries the service's own message in its body; without it all you
+# get is "HTTP Error 400: Bad Request", which says nothing.
+LOG: list[dict] = []
+_MAX_LOG = 20
+
+
+def _record(url, sent, ok, detail):
+    LOG.append({"url": url, "request": sent, "ok": ok,
+                "response": detail[:4000] if isinstance(detail, str) else detail})
+    del LOG[:-_MAX_LOG]
+
+
+def dump() -> str:
+    """The exchanges so far, with keys and inline media stripped."""
+    import re
+    text = json.dumps(LOG, indent=2, default=str)
+    text = re.sub(r'(key=)[^&"\s]+', r'\1<redacted>', text)
+    text = re.sub(r'(Bearer )[^"\s]+', r'\1<redacted>', text)
+    return re.sub(r'(data:video/[a-z0-9]+;base64,)[A-Za-z0-9+/=]+',
+                  r'\1<video bytes omitted>', text)
+
+
+def _summarise(data):
+    if not data:
+        return None
+    try:
+        parsed = json.loads(data)
+    except Exception:
+        return f"<{len(data)} bytes>"
+    if isinstance(parsed, dict):           # keep the shape, drop the payload
+        for k, v in list(parsed.items()):
+            if isinstance(v, str) and len(v) > 300:
+                parsed[k] = f"<{len(v)} chars omitted>"
+    return parsed
+
+
 def request(url, data=None, headers=None, method=None, timeout=300):
     """urlopen with a working CA bundle. Returns (body_bytes, headers)."""
     req = urllib.request.Request(url, data=data, headers=headers or {},
                                  method=method)
-    with urllib.request.urlopen(req, timeout=timeout, context=context()) as r:
-        return r.read(), r.headers
+    sent = _summarise(data)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=context()) as r:
+            body = r.read()
+            _record(url, sent, True, body[:2000].decode("utf-8", "replace"))
+            return body, r.headers
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        try:
+            msg = json.loads(body)["error"]
+            msg = msg.get("message", msg) if isinstance(msg, dict) else msg
+        except Exception:
+            msg = body[:500] or exc.reason
+        _record(url, sent, False, body)
+        raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
+    except Exception as exc:
+        _record(url, sent, False, f"{type(exc).__name__}: {exc}")
+        raise
 
 
 def explain(exc: Exception) -> str:

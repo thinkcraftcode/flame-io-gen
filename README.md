@@ -48,7 +48,7 @@ AI
 │           │ Describe the edit                │ │
 │           └──────────────────────────────────┘ │
 │  Service  [ Venice                       ▾ ]   │
-│  Model    [     Seedance 2.0 V2V  (v2v)  ▾ ]   │
+│  Model    [ ByteDance — Seedance 2.0 (v2v) ▾ ] │
 │  Output   [ 1080p                        ▾ ]   │
 │           [ ] Raw — send uncapped              │
 │  In       [    1 ]   Out  [  240 ]             │
@@ -80,15 +80,12 @@ Batch schematic.
 **Venice** reaches most vendors' models through one key. The model list is
 fetched from `GET /models?type=video` rather than hardcoded, and filtered to
 those that take an input video — video-to-video, edit and upscale. The
-dropdown groups them by vendor:
+dropdown lists them vendor-first:
 
 ```
-Model  [ ByteDance                        ]
-       [     Seedance 2.0 V2V    (v2v)    ]
-       [ Kuaishou                         ]
-       [     Kling O3 Pro Edit   (edit)   ]
-       [ Topaz                            ]
-       [     Starlight Upscale (upscale)  ]
+Model  [ ByteDance — Seedance 2.0 V2V   (v2v)     ]
+       [ Kuaishou — Kling O3 Pro Edit   (edit)    ]
+       [ Topaz — Starlight Upscale      (upscale) ]
 ```
 
 Venice takes the plate inline as base64, so the window shows the estimated

@@ -71,15 +71,18 @@ def _run_job(src, job, opts, cfg):
         print(traceback.format_exc())
         report = (f"stage: {stage['name']}\n"
                   f"build: {compat.BUILD}\n\n" + traceback.format_exc())
-        try:                       # the exact bytes we sent and got back
-            from .client import dump
-        except ImportError:
-            try:
-                from client import dump
-            except ImportError:
-                dump = None
-        if dump is not None:
-            report += "\n\nAPI exchanges (key redacted):\n" + dump()
+        for label, mod in (("client", "client"), ("net", "net")):
+            try:                   # the exact bytes we sent and got back
+                try:
+                    m = __import__(f"flame_io_gen.{mod}", fromlist=[mod])
+                except ImportError:
+                    m = __import__(mod)
+                text = m.dump()
+                if text and text.strip() not in ("[]", ""):
+                    report += (f"\n\n{label} exchanges (keys redacted):\n"
+                               + text)
+            except Exception:
+                continue
         (job / "error.log").write_text(report)
         compat.notify(f"details written to {job / 'error.log'}", "error", 15)
 

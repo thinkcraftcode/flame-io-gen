@@ -102,9 +102,12 @@ class OptionsDialog(QtWidgets.QDialog):
         self._model_changed()
 
     def _fill_models(self):
-        """Group by vendor when the models carry one: a disabled vendor row
-        with its models indented beneath, so the list reads
-        Service > Vendor > Model without another dropdown."""
+        """Flat list, vendor first in each label.
+
+        Disabled header rows closed the popup the instant it opened inside
+        Flame, so the hierarchy is carried in the text instead: every row is
+        selectable and the list still reads Vendor > Model.
+        """
         self.model.blockSignals(True)
         self.model.clear()
 
@@ -113,29 +116,23 @@ class OptionsDialog(QtWidgets.QDialog):
             self.model.blockSignals(False)
             return
 
-        grouped: dict = {}
+        rows = []
         for mid, spec in self.m.items():
-            grouped.setdefault(spec.get("vendor", ""), []).append((mid, spec))
+            vendor = spec.get("vendor", "")
+            mode = spec.get("mode")
+            label = f"{vendor} — {spec['label']}" if vendor else spec["label"]
+            if mode:
+                label += f"  ({mode})"
+            rows.append((vendor.lower(), spec["label"].lower(), label, mid))
 
-        first_selectable = -1
-        for vendor in sorted(grouped, key=lambda v: (v == "", v.lower())):
-            entries = sorted(grouped[vendor], key=lambda kv: kv[1]["label"])
-            if vendor:
-                self.model.addItem(vendor, None)
-                item = self.model.model().item(self.model.count() - 1)
-                if item is not None:
-                    item.setEnabled(False)          # header, not a choice
-            for mid, spec in entries:
-                mode = spec.get("mode")
-                suffix = f"  ({mode})" if mode else ""
-                self.model.addItem(("    " if vendor else "") +
-                                   spec["label"] + suffix, mid)
-                if first_selectable < 0:
-                    first_selectable = self.model.count() - 1
+        for _, _, label, mid in sorted(rows):
+            self.model.addItem(label, mid)
+
+        # Long lists need to scroll rather than run off the screen.
+        self.model.setMaxVisibleItems(20)
 
         remembered = self.model.findData(self.cfg.get("default_model") or "")
-        self.model.setCurrentIndex(remembered if remembered >= 0
-                                   else max(first_selectable, 0))
+        self.model.setCurrentIndex(remembered if remembered >= 0 else 0)
         self.model.blockSignals(False)
 
     def _model_changed(self):

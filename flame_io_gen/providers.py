@@ -244,7 +244,6 @@ class Venice:
         body: dict = {
             "model": model,
             "video_url": "data:video/mp4;base64," + encoded,
-            "duration": f"{int(round(seconds))}s" if seconds else "auto",
         }
         if prompt:
             body["prompt"] = prompt
@@ -255,8 +254,28 @@ class Venice:
         if h and w:
             body["aspect_ratio"] = "9:16" if h > w else "16:9"
 
-        queued = json.loads(_req(f"{self.API}/video/queue",
-                                 json.dumps(body).encode(), self._headers(key)))
+        # duration is required and its allowed values differ per model, so
+        # try the clip's own length first, then the documented wildcards.
+        wanted = f"{int(round(seconds))}s" if seconds else None
+        ladder = [d for d in (wanted, "auto", "5s", "10s", "-1") if d]
+        queued = None
+        last = None
+        for duration in dict.fromkeys(ladder):
+            body["duration"] = duration
+            try:
+                queued = json.loads(_req(f"{self.API}/video/queue",
+                                         json.dumps(body).encode(),
+                                         self._headers(key)))
+                break
+            except RuntimeError as exc:
+                last = exc
+                if "HTTP 400" not in str(exc):
+                    raise          # auth, quota or size: another value will
+                say(f"duration {duration} refused, trying another")
+        if queued is None:
+            raise RuntimeError(f"{last}  (tried durations: "
+                               f"{', '.join(dict.fromkeys(ladder))})")
+
         queue_id = queued.get("queue_id") or queued.get("id")
         if not queue_id:
             raise RuntimeError(f"No queue_id in Venice's reply: {str(queued)[:300]}")

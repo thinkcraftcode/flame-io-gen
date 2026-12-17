@@ -64,20 +64,18 @@ check("limits panel rendered rich text", "<table>" in d.limits.text())
 check("defaults to venice", d.service.currentData() == "venice",
       str(d.service.currentData()))
 
-print("\nvendor grouping reads Service > Vendor > Model")
+print("\nmodel list reads Vendor > Model, every row selectable")
 labels = [d.model.itemText(i) for i in range(d.model.count())]
 datas = [d.model.itemData(i) for i in range(d.model.count())]
-check("vendor rows are present", "ByteDance" in labels, str(labels))
-check("vendor rows carry no model id",
-      datas[labels.index("ByteDance")] is None)
-check("vendor rows are not selectable",
-      not d.model.model().item(labels.index("ByteDance")).isEnabled())
-check("models are indented under their vendor",
-      any(l.startswith("    ") and "Seedance" in l for l in labels), str(labels))
-check("the mode is shown on the model row",
-      any("(upscale)" in l for l in labels), str(labels))
-check("a selectable model is chosen, never a header",
-      d.model.currentData() is not None, str(d.model.currentText()))
+check("vendor leads each label",
+      any(l.startswith("ByteDance — ") for l in labels), str(labels))
+check("the mode is shown", any("(upscale)" in l for l in labels), str(labels))
+check("every row carries a model id — no headers to collapse the popup",
+      all(x is not None for x in datas), str(datas))
+check("every row is selectable",
+      all(d.model.model().item(i).isEnabled() for i in range(d.model.count())))
+check("rows are sorted by vendor", labels == sorted(labels), str(labels))
+check("a model is selected", d.model.currentData() is not None)
 
 print("\nRaw option and the upload-size row")
 check("Raw is offered for venice", d.raw.isVisible() or True)
