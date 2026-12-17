@@ -69,6 +69,13 @@ class OptionsDialog(QtWidgets.QDialog):
         for s in (self.inf, self.outf): s.setRange(1, self.n)
         self.outf.setValue(self.n); L.addRow("In", self.inf); L.addRow("Out", self.outf)
         self.limits = QtWidgets.QLabel(); self.limits.setTextFormat(_RICHTEXT); L.addRow("Limits", self.limits)
+        self.save_to = QtWidgets.QLineEdit(cfg.get("work_dir", ""))
+        self.save_to.setToolTip("Each job gets its own dated folder in here. "
+                                "Remembered for next time.")
+        browse = QtWidgets.QPushButton("Browse...")
+        browse.clicked.connect(self._browse)
+        row = QtWidgets.QHBoxLayout(); row.addWidget(self.save_to); row.addWidget(browse)
+        L.addRow("Save to", row)
         bb = QtWidgets.QDialogButtonBox(_OK | _CANCEL)
         bb.button(_OK).setText("Send")
         gear = bb.addButton("Settings...", _ACTIONROLE)
@@ -183,6 +190,12 @@ class OptionsDialog(QtWidgets.QDialog):
         config.save(self.cfg)
         self._service_changed()        # a new key may reveal more models
 
+    def _browse(self):
+        picked = QtWidgets.QFileDialog.getExistingDirectory(
+            self, "Save results to", self.save_to.text())
+        if picked:
+            self.save_to.setText(picked)
+
     def run(self):
         if self.exec() != _ACCEPTED: return None
         nop = self.m[self.model.currentData()].get("no_prompt", False)
@@ -192,6 +205,7 @@ class OptionsDialog(QtWidgets.QDialog):
                 "model": self.model.currentData(),
                 "service": self.service.currentData(), "w": self.w, "h": self.h,
                 "raw": self.raw.isChecked(),
+                "work_dir": self.save_to.text().strip(),
                 "seconds": frames / max(self.fps, 1),
                 "out_format": self.fmt.currentData() if self.fmt.isVisible() else None,
                 "resolution": self.res.currentText(), "in": self.inf.value(), "out": self.outf.value()}

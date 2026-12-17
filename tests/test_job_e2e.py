@@ -94,6 +94,9 @@ def check(label, cond, detail=""):
         FAILS.append(label)
 
 
+RESULT = "tst050_no_people_v2_ai-gen_261217_1254.mp4"
+
+
 def run(batch, st=None, media_panel=False):
     st = st or State(polls_before_done=2)
     srv, port = serve(st)
@@ -123,7 +126,7 @@ def run(batch, st=None, media_panel=False):
     job = pathlib.Path(tempfile.mkdtemp())
     src = job / "tst050_no_people_v2.mp4"
     src.write_bytes(MP4)
-    opts = {"service": "venice", "model": "gemini-omni-flash-1-1-video-to-video",
+    opts = {"stamp": "261217_1254", "service": "venice", "model": "gemini-omni-flash-1-1-video-to-video",
             "prompt": "add falling confetti to this scene", "resolution": "720p",
             "w": 1920, "h": 1080, "seconds": 52 / 24.0, "raw": False}
     cfg = {"venice_api_key": "KEY", "venice_max_mb": 25}
@@ -144,13 +147,14 @@ job, st = run(b)
 check("no error log was written", not (job / "error.log").exists(),
       (job / "error.log").read_text()[:400] if (job / "error.log").exists() else "")
 check("the result file exists and is the video",
-      (job / "result.mp4").exists() and (job / "result.mp4").read_bytes() == MP4)
+      (job / RESULT).exists() and (job / RESULT).read_bytes() == MP4)
 check("the clip was imported into Batch", len(b.imported) == 1)
 if b.imported:
     n = b.imported[0]
     check("into the existing reel", n.reel == "Schematic Reel 1", n.reel)
-    check("from the result file", n.path == str(job / "result.mp4"), n.path)
-    check("with a Flame-safe name", n.name and n.name.replace("_", "").isalnum(), n.name)
+    check("from the result file", n.path == str(job / RESULT), n.path)
+    check("named like the file: <original>_ai-gen_<yymmdd_hhmm>",
+          n.name == pathlib.Path(RESULT).stem, n.name)
 check("the artist is told it landed",
       any("Done — imported into Batch reel" in m for _, m in flame.console),
       flame.console[-3:])
@@ -178,7 +182,7 @@ b = Batch(refuse_all=True)
 job, _ = run(b, media_panel=True)
 check("falls back to the Media Panel",
       len(flame.media_imports) == 1
-      and flame.media_imports[0][0] == str(job / "result.mp4"),
+      and flame.media_imports[0][0] == str(job / RESULT),
       flame.media_imports)
 check("and says where it went",
       any("Media Panel" in m for _, m in flame.console), flame.console[-2:])
@@ -186,9 +190,9 @@ check("and says where it went",
 print("\n5. nothing in Flame will take it")
 b = Batch(refuse_all=True)
 job, _ = run(b)
-check("the file is still safely on disk", (job / "result.mp4").exists())
+check("the file is still safely on disk", (job / RESULT).exists())
 check("a window tells the artist exactly where",
-      len(REPORTS) == 1 and str(job / "result.mp4") in REPORTS[0],
+      len(REPORTS) == 1 and str(job / RESULT) in REPORTS[0],
       REPORTS[:1])
 check("and says what was in the file and what was tried",
       REPORTS and "as delivered (" in REPORTS[0] and "H.264" not in "" )
@@ -227,17 +231,20 @@ check("the artist is told it was converted",
       any("converted to ProRes" in m for _, m in flame.console), flame.console[-2:])
 names = sorted(f.name for f in job.iterdir())
 check("one result file, not two identical ones",
-      "venice_result.mp4" not in names and "result.mp4" in names, names)
+      "venice_result.mp4" not in names and RESULT in names, names)
 
 print("\n5c. Import Last Result re-imports without a new generation")
 b2 = RealBatch()
 flame.batch = b2
 REPORTS.clear()
 _orig_load = actions.config.load
-actions.config.load = lambda: {"work_dir": str(job.parent)}
+_root = pathlib.Path(tempfile.mkdtemp())
+import shutil as _sh2
+_sh2.copytree(job, _root / "261217_1254")
+actions.config.load = lambda: {"work_dir": str(_root)}
 try:
     latest = actions._latest_result()
-    check("finds the newest result", latest is not None and latest.name == "result.mp4",
+    check("finds the newest result", latest is not None and latest.name == RESULT,
           latest)
     actions._import_last([])
 finally:
@@ -286,8 +293,8 @@ print("\n7. Flame attribute quoting")
 check("plain() strips a PyAttribute's quotes",
       compat.plain(Attr("Schematic Reel 1")) == "Schematic Reel 1")
 check("safe_name() makes a legal node name",
-      compat.safe_name("venice_gemini-omni-flash-1-1-video-to-video")
-      == "venice_gemini_omni_flash_1_1_video_to_video")
+      compat.safe_name("shot 010/v2.final_ai-gen_261217_1254")
+      == "shot_010_v2_final_ai-gen_261217_1254")
 
 print()
 if FAILS:

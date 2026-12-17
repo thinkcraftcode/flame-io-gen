@@ -149,6 +149,14 @@ it with `tools/stamp.py` before committing.
 Launch Flame from a Terminal. Python import errors and `TabError`s print
 there and nowhere else.
 
-A failed job writes `~/Documents/flame-io-gen/<timestamp>/error.log` with the
+A failed job writes `<Save to folder>/<yymmdd_hhmm>/error.log` with the
 stage, the build, the traceback, and every API request and response with the
 key redacted.
+
+## Where output goes
+
+On macOS, Flame cannot read `~/Documents` or `~/Desktop` (per-application
+privacy protection): the folder does not appear in its browser and
+`import_clip` answers "No clip to import". Output defaults to
+`/Users/Shared/flame-io-gen`; on Linux, `~/flame-io-gen`. Results are named
+`<original>_ai-gen_<yymmdd_hhmm>.<ext>` inside a `<yymmdd_hhmm>` job folder.

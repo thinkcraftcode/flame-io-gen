@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "9d70b28 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "4cd51ad (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -611,8 +611,8 @@ def plain(value) -> str:
     return str(value).strip().strip("'\"")
 
 
-def safe_name(label: str, limit: int = 48) -> str:
-    cleaned = "".join(c if (c.isalnum() or c == "_") else "_" for c in label)
+def safe_name(label: str, limit: int = 96) -> str:
+    cleaned = "".join(c if (c.isalnum() or c in "_-") else "_" for c in label)
     while "__" in cleaned:
         cleaned = cleaned.replace("__", "_")
     return cleaned.strip("_")[:limit] or "ai_result"

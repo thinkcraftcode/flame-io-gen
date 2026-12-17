@@ -85,7 +85,8 @@ def _run_job(src, job, opts, cfg):
                                opts["resolution"], say, **kw)
 
         say("downloading")
-        out = pathlib.Path(prov.download(dl_key, uri, job / "result.mp4"))
+        out = pathlib.Path(prov.download(
+            dl_key, uri, job / config.result_name(src, opts["stamp"])))
 
         # Judge the result leniently. playable() exists to catch the empty
         # stubs Flame leaves after a failed export; a service's file may be a
@@ -111,8 +112,7 @@ def _run_job(src, job, opts, cfg):
                 pass
 
         say("importing into Batch")
-        compat.import_to_batch(str(out), f"{opts['service']}_{opts['model']}",
-                               on_done=_imported)
+        compat.import_to_batch(str(out), out.stem, on_done=_imported)
     except Exception as exc:
         say(f"failed: {exc}")
         print(traceback.format_exc())
@@ -157,17 +157,24 @@ def _launch(selection):
             return
         config.save(cfg)
 
+    changed = False
     if opts.get("model") and cfg.get("default_model") != opts["model"]:
         cfg["default_model"] = opts["model"]
         cfg["default_service"] = opts["service"]
+        changed = True
+    if opts.get("work_dir") and opts["work_dir"] != cfg.get("work_dir"):
+        cfg["work_dir"] = opts["work_dir"]          # remembered for next time
+        changed = True
+    if changed:
         config.save(cfg)
+    opts["stamp"] = config.stamp()
 
     # The export happens HERE, on the main thread, before any thread starts.
     # Flame's exporter drives a progress dialog; running it on a worker thread
     # aborts the application. It is quick, so the brief block is the price of
     # not losing the artist's session.
     try:
-        job = config.job_dir(cfg, time.strftime("%Y%m%d_%H%M%S"))
+        job = config.job_dir(cfg, opts["stamp"])
     except Exception as exc:
         compat.notify(f"Flame: cannot write to the output folder: {exc}",
                       "error", 15)
@@ -368,9 +375,10 @@ def _latest_result():
         for job in root.iterdir():
             if not job.is_dir():
                 continue
-            for name in ("result.mp4", "result.mov", "result.webm"):
-                f = job / name
-                if f.exists() and f.stat().st_size > 4096:
+            for f in list(job.glob(f"*{config.TAG}*")) + list(job.glob("result.*")):
+                if (f.suffix.lower() in (".mp4", ".mov", ".webm")
+                        and not f.stem.endswith("_flame")
+                        and f.stat().st_size > 4096):
                     found.append(f)
     except Exception:
         pass
@@ -390,7 +398,8 @@ def _import_last(_selection):
         _dialog().show_report("No finished result found under\n"
                               f"{config.load()['work_dir']}")
         return
-    ok, message = compat.import_result(str(latest), "ai_" + latest.parent.name)
+    label = latest.stem if config.TAG in latest.stem else "ai_" + latest.parent.name
+    ok, message = compat.import_result(str(latest), label)
     report = (f"Import last result\n{'=' * 50}\n"
               f"build : {compat.BUILD}\n"
               f"file  : {latest}\n"

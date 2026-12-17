@@ -244,8 +244,8 @@ with _tf.TemporaryDirectory() as _td:
     j = config.job_dir({"work_dir": _td}, "job1")
     check("job folder is created", j.is_dir())
     check("writability is proven before Flame sees it", not (j / ".writable").exists())
-check("default output lives under Documents",
-      "Documents" in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
+check("default output is outside the protected home folders",
+      "Documents" not in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
 check("the old home-directory path is migrated",
       config.load()["work_dir"] not in config._OLD_WORK_DIRS)
 
@@ -348,8 +348,8 @@ with _tf.TemporaryDirectory() as _td:
     j = config.job_dir({"work_dir": _td}, "job1")
     check("job folder is created", j.is_dir())
     check("writability is proven before Flame sees it", not (j / ".writable").exists())
-check("default output lives under Documents",
-      "Documents" in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
+check("default output is outside the protected home folders",
+      "Documents" not in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
 check("the old home-directory path is migrated",
       config.load()["work_dir"] not in config._OLD_WORK_DIRS)
 

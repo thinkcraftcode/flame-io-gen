@@ -139,6 +139,14 @@ rep = dialog.build_report("hello")      # built, not exec'd — exec would block
 check("report window builds", rep is not None)
 check("show_report still exists", callable(getattr(dialog, "show_report", None)))
 
+print("\nSave to folder on the popup")
+check("the popup has a Save to field", isinstance(d.save_to, QtWidgets.QLineEdit))
+d.save_to.setText("/Users/Shared/flame-io-gen/shot_010")
+d.exec = lambda: dialog._ACCEPTED
+d.prompt.setPlainText("confetti")
+_o = d.run()
+check("and returns it with the job", _o and _o.get("work_dir") == "/Users/Shared/flame-io-gen/shot_010", str(_o))
+
 print()
 if FAILS:
     print(f"{len(FAILS)} FAILED: {', '.join(FAILS)}")

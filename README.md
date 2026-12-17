@@ -123,7 +123,7 @@ A facility-wide key set in `FLAME_IOGEN_VENICE_KEY`,
 
 ## Output
 
-`~/Documents/flame-io-gen/<timestamp>/` — the exported plate, the result, and
+`/Users/Shared/flame-io-gen/<yymmdd_hhmm>/` on macOS, `~/flame-io-gen/` on Linux (change it under **Save to** on the popup) — the exported plate, the result, and
 `error.log` if a job failed. The log carries the stage, the build, and every
 API request and response with the key redacted.
 
