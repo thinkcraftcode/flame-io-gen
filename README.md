@@ -27,9 +27,11 @@ This repo is **private**, so there is no anonymous download — a
 `raw.githubusercontent.com` one-liner returns 404. Clone it first:
 
 ```bash
-git clone https://github.com/thinkcraftcode/flame-io-gen.git
-cd flame-io-gen && ./install.sh
+git clone https://github.com/thinkcraftcode/flame-io-gen.git && cd flame-io-gen && ./install.sh
 ```
+
+(One line on purpose — split across two, a paste that joins them becomes
+`git clone URL cd flame-io-gen`, and git answers `fatal: Too many arguments`.)
 
 Then in Flame: **Python > Rescan Python Hooks**.
 
