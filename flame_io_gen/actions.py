@@ -173,7 +173,7 @@ def _preset_report() -> str:
     preset = compat.find_movie_preset()
     if not preset:
         return "patterns: no preset\n"
-    lines = []
+    lines = [f"          codec = {compat.preset_codec(preset)}"]
     for tag, text in compat.preset_patterns(preset):
         lines.append(f"          {tag} = {text}")
     _, note = compat.sanitised_preset(preset)

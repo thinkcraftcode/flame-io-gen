@@ -189,16 +189,29 @@ check("default output lives under Documents",
 check("the old home-directory path is migrated",
       config.load()["work_dir"] not in config._OLD_WORK_DIRS)
 
-print("\npreset ranking — interlaced must never win")
+print("\npreset ranking — interlaced and AVCHD must never win")
+import tempfile as _tfp, os as _osp
+_pd = _tfp.mkdtemp()
+
+def _mkpreset(name, body):
+    path = _osp.path.join(_pd, name)
+    open(path, "w").write(body)
+    return path
+
+_PLAIN = "<preset><codec>H.264</codec><profile>High</profile></preset>"
+_AVCHD = "<preset><codec>H.264</codec><profile>H264_AVCHD_20</profile></preset>"
+
 sc = compat._score_preset
 cases = [
-    ("QuickTime (H.264 1080i 10Mbits).xml",        "interlaced"),
-    ("QuickTime (H.264 Source Resolution 50Mbits).xml", "source res"),
-    ("QuickTime (H.264 1080p 50Mbits).xml",        "locked 1080p"),
-    ("QuickTime (H.264 Proxy 2Mbits).xml",         "proxy"),
-    ("QuickTime (ProRes 422).xml",                 "not h264"),
+    ("QuickTime (H.264 1080i 10Mbits).xml",             "interlaced", _PLAIN),
+    ("QuickTime (H.264 Source Resolution 50Mbits).xml", "source res", _PLAIN),
+    ("QuickTime (H.264 1080p 50Mbits).xml",             "locked 1080p", _PLAIN),
+    ("QuickTime (H.264 Proxy 2Mbits).xml",              "proxy", _PLAIN),
+    ("QuickTime (ProRes 422).xml",                      "not h264",
+     "<preset><codec>ProRes</codec></preset>"),
+    ("QuickTime (H.264 720p 8Mbits).xml",               "avchd 720p", _AVCHD),
 ]
-scores = {label: sc("/p/" + name) for name, label in cases}
+scores = {label: sc(_mkpreset(name, body)) for name, label, body in cases}
 check("non-h264 rejected", scores["not h264"] == -1000)
 check("source res beats locked 1080p",
       scores["source res"] > scores["locked 1080p"],
@@ -206,10 +219,21 @@ check("source res beats locked 1080p",
 check("locked progressive beats interlaced",
       scores["locked 1080p"] > scores["interlaced"],
       f"{scores['locked 1080p']} vs {scores['interlaced']}")
-check("the 1080i preset Flame offered first is not the winner",
-      scores["interlaced"] == min(v for v in scores.values() if v > -1000),
+check("interlaced is never the top pick",
+      scores["interlaced"] < max(v for v in scores.values() if v > -1000),
       str(scores))
 check("proxy ranks low", scores["proxy"] < scores["source res"])
+check("AVCHD loses to a plain H.264 profile",
+      scores["avchd 720p"] < scores["locked 1080p"],
+      f"{scores['avchd 720p']} vs {scores['locked 1080p']}")
+check("AVCHD even loses to interlaced — it refuses ordinary 24.000p plates",
+      scores["avchd 720p"] < scores["interlaced"],
+      f"{scores['avchd 720p']} vs {scores['interlaced']}")
+check("codec is read from the XML, not the filename",
+      "AVCHD" in compat.preset_codec(_mkpreset("anything.xml", _AVCHD)),
+      compat.preset_codec(_mkpreset("anything.xml", _AVCHD)))
+check("a preset that only names its codec inside is still found",
+      sc(_mkpreset("QuickTime (Movie).xml", _PLAIN)) > -1000)
 
 print("\nTLS — verification must never be silently disabled")
 from flame_io_gen import net as _net

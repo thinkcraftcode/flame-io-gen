@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "807605b (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "f79b5ca (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -116,14 +116,42 @@ def _version_tag() -> str:
     return f"{v[0]}.{v[1]}" if v[0] else ""
 
 
+def _preset_text(path: str) -> str:
+    """The preset's own XML, lowercased. Cheap: these files are small."""
+    try:
+        if os.path.getsize(path) > 400_000:
+            return ""
+        with open(path, "r", errors="replace") as fh:
+            return fh.read().lower()
+    except Exception:
+        return ""
+
+
 def _score_preset(path: str) -> int:
     """Higher is better. What a generative model wants is progressive, source
-    resolution and a high bitrate; what it must not get is interlaced."""
+    resolution and a high bitrate; what it must not get is interlaced, and
+    what it must not be is an AVCHD profile."""
     name = os.path.basename(path).lower()
-    if not any(h in name for h in ("h.264", "h264")):
+    body = _preset_text(path)
+    haystack = name + " " + body
+
+    # Judge the codec by the preset's contents, not its filename: Flame's
+    # presets do not reliably name the codec in the file name.
+    if not any(h in haystack for h in ("h.264", "h264")):
         return -1000
 
     score = 0
+
+    # AVCHD is a delivery profile with a fixed table of allowed frame rate and
+    # resolution pairs. It rejects 24.000p at 1280x720 outright, which is a
+    # perfectly ordinary plate, with "Unsupported combination of frame rate
+    # and resolution for selected codec and profile".
+    if "avchd" in haystack:
+        score -= 700
+    if "blu-ray" in haystack or "bluray" in haystack or "xdcam" in haystack:
+        score -= 400                  # same class of constrained profile
+    if "high" in body and "profile" in body:
+        score += 50                   # unconstrained H.264 High
 
     # A preset from any folder other than the running version's is a hazard —
     # Flame rejects a mismatched preset with "Wrong input type". The tag comes
@@ -194,6 +222,10 @@ def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
             continue
         seen_roots.add(root)
         for path in glob.glob(os.path.join(root, "**", "*.xml"), recursive=True):
+            # Skip obvious non-movie presets before reading anything.
+            low = path.lower()
+            if "movie" not in low and "quicktime" not in low and "mp4" not in low:
+                continue
             score = _score_preset(path)
             if score > -1000:
                 found[path] = score
@@ -294,6 +326,22 @@ def exporter_attributes() -> list[str]:
 _PATTERN_HINTS = ("namepattern", "pathpattern", "destination", "nameprefix",
                   "pattern", "path", "filename", "name")
 _SANITISED_DIR = pathlib.Path.home() / ".config" / "flame-io-gen" / "presets"
+
+
+def preset_codec(path: str) -> str:
+    """Codec and profile as the preset states them, for the export test."""
+    body = _preset_text(path)
+    if not body:
+        return "unreadable"
+    bits = []
+    for token in ("h.264", "h264", "prores", "dnxhd"):
+        if token in body:
+            bits.append(token.upper()); break
+    for profile in ("avchd", "blu-ray", "bluray", "xdcam", "high", "main",
+                    "baseline"):
+        if profile in body:
+            bits.append(profile.upper())
+    return " / ".join(bits) or "unknown"
 
 
 def preset_patterns(path: str) -> list[tuple[str, str]]:
@@ -405,6 +453,11 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
             except Exception as exc:
                 attempts.append(
                     f"  [{tag}] {src_label} ({kind}) as {w_label}: {exc}")
+                text = str(exc).lower()
+                if ("unsupported combination" in text
+                        or "cannot export clip" in text):
+                    break          # the preset is wrong, not the source: each
+                                   # retry only raises another modal
                 continue
 
             written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")

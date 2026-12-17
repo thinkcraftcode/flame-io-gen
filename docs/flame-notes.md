@@ -42,6 +42,19 @@ source object it will not accept, which makes the two easy to confuse.
 timeline selection a `PySegment`, so `export_clip` unwraps to the `PyClip`
 they carry and caches whichever source and call form worked.
 
+Presets are judged by their XML contents, not their filename: Flame does not
+reliably name the codec in the file name, so a content check finds more
+candidates and identifies the profile. **AVCHD profiles are rejected.** They
+carry a fixed table of allowed frame rate and resolution pairs and refuse
+24.000p at 1280x720 — an ordinary plate — with "Unsupported combination of
+frame rate and resolution for selected codec and profile". 23.976 passes,
+which makes the failure look intermittent. Blu-ray and XDCAM profiles are
+penalised for the same reason.
+
+A codec rejection is not a problem with the source object, so `export_clip`
+moves to the next preset instead of retrying the same one with other source
+and call forms — each retry only raises another modal.
+
 A preset also carries its own name and path patterns, which Flame expands
 into subdirectories under the output folder. When it cannot create one it
 raises a modal that blocks the export until someone clicks it, once per
