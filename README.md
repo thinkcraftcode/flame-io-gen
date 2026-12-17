@@ -152,6 +152,20 @@ covered by the tests.
 To see what Flame thinks of a hook, launch it from a Terminal — import errors
 and `TabError`s print there and nowhere else.
 
+Python also caches imported modules, so Flame's **Rescan Python Hooks**
+re-imports the top-level file but keeps the old `flame_io_gen.*` in memory —
+you reinstall, rescan, and silently keep running the previous code. The hook
+file purges its own package from `sys.modules` on load to prevent that, and
+the self test prints a `build` line so you can always confirm which code is
+running.
+
+## When a job fails
+
+`~/flame-io-gen-jobs/<timestamp>/error.log` holds the traceback **and every
+API exchange** — the exact request bodies and responses, with the key
+redacted. Send that rather than the one-line console message; the console
+only carries the service's summary, which is rarely enough to act on.
+
 ## Tests
 
 ```bash

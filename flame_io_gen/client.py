@@ -25,23 +25,59 @@ import urllib.error
 import urllib.request
 
 API = "https://generativelanguage.googleapis.com"
+
+# Every exchange is recorded here so a failure can be dumped to the job folder.
+# Guessing at a request shape from an error string costs a round trip each
+# time; seeing the exact bytes costs none.
+LOG: list[dict] = []
+_MAX_LOG = 20
+
+
+def _record(url, payload, ok, detail):
+    LOG.append({"url": url,
+                "request": payload,
+                "ok": ok,
+                "response": detail[:4000] if isinstance(detail, str) else detail})
+    del LOG[:-_MAX_LOG]
+
+
+def dump() -> str:
+    """The exchanges so far, with the API key stripped, for an error log."""
+    import re
+    text = json.dumps(LOG, indent=2, default=str)
+    return re.sub(r'(key=)[^&"\s]+', r'\1<redacted>', text)
 UPLOAD_TIMEOUT = 600
 EDIT_TIMEOUT = 900          # an edit runs synchronously and can take minutes
 
 
-def _request(url, data=None, headers=None, method=None, timeout=300):
+def _request(url, data=None, headers=None, method=None, timeout=300,
+             note=None):
     req = urllib.request.Request(url, data=data, headers=headers or {},
                                  method=method)
+    sent = note
+    if sent is None and data and len(data) < 8000:
+        try:
+            sent = json.loads(data)
+        except Exception:
+            sent = f"<{len(data)} bytes>"
+    elif sent is None:
+        sent = f"<{len(data) if data else 0} bytes>"
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read(), resp.headers
+            body = resp.read()
+            _record(url, sent, True, body[:2000].decode("utf-8", "replace"))
+            return body, resp.headers
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
         try:                                   # surface Google's own message
             msg = json.loads(body)["error"]["message"]
         except Exception:
             msg = body[:500]
+        _record(url, sent, False, body)
         raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
+    except Exception as exc:
+        _record(url, sent, False, f"{type(exc).__name__}: {exc}")
+        raise
 
 
 # --- Files API ------------------------------------------------------------
@@ -101,20 +137,35 @@ def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
     if aspect_ratio in ("16:9", "9:16"):
         response_format["aspect_ratio"] = aspect_ratio
 
-    payload = {
-        "model": model,
-        "input": [
-            {"type": "video", "uri": file_uri},
-            {"type": "text", "text": prompt},
-        ],
-        "response_format": response_format,
-    }
-    body, _ = _request(f"{API}/v1beta/interactions",
-                       json.dumps(payload).encode(),
-                       {"x-goog-api-key": api_key,
-                        "Content-Type": "application/json"},
-                       timeout=timeout)
-    return json.loads(body)
+    content = [
+        {"type": "video", "uri": file_uri},
+        {"type": "text", "text": prompt},
+    ]
+    # The docs show two forms and do not say which REST requires: the REST
+    # example wraps the items in a user_input object, the SDK examples pass
+    # them flat. Try the REST form first, then the flat one, so a wrong guess
+    # costs a retry instead of the whole job.
+    shapes = [
+        [{"type": "user_input", "content": content}],
+        content,
+    ]
+
+    last = None
+    for shape in shapes:
+        payload = {"model": model, "input": shape,
+                   "response_format": response_format}
+        try:
+            body, _ = _request(f"{API}/v1beta/interactions",
+                               json.dumps(payload).encode(),
+                               {"x-goog-api-key": api_key,
+                                "Content-Type": "application/json"},
+                               timeout=timeout)
+            return json.loads(body)
+        except RuntimeError as exc:
+            last = exc
+            if "HTTP 4" not in str(exc):
+                raise               # a server-side or timeout failure: stop
+    raise RuntimeError(f"{last}  (tried both documented input shapes)")
 
 
 def extract_output(interaction: dict) -> tuple[str | None, str | None]:

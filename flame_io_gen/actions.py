@@ -61,7 +61,18 @@ def _run_job(clip, opts, cfg):
     except Exception as exc:
         say(f"failed: {exc}")
         print(traceback.format_exc())
-        (job / "error.log").write_text(traceback.format_exc())
+        report = traceback.format_exc()
+        try:                       # the exact bytes we sent and got back
+            from .client import dump
+        except ImportError:
+            try:
+                from client import dump
+            except ImportError:
+                dump = None
+        if dump is not None:
+            report += "\n\nAPI exchanges (key redacted):\n" + dump()
+        (job / "error.log").write_text(report)
+        compat.notify(f"details written to {job / 'error.log'}", "error", 15)
 
 
 def _launch(selection):

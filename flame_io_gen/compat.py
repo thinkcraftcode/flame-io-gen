@@ -15,6 +15,8 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, traceback
 
+BUILD = "667d256 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+
 try:
     import flame
 except ImportError:          # importable outside Flame for testing
@@ -287,6 +289,7 @@ def import_to_batch(path: str, label: str) -> None:
 def probe(clip=None) -> str:
     """Human-readable report of what resolved on this machine."""
     lines = ["flame-io-gen self test", "=" * 48]
+    lines.append(f"build              : {BUILD}")
     lines.append(f"flame module       : {'yes' if flame else 'NOT IMPORTABLE'}")
     lines.append(f"version            : {'.'.join(map(str, version()))}")
 

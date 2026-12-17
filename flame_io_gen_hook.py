@@ -17,6 +17,14 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+# Python caches imported modules, and Flame's "Rescan Python Hooks" re-imports
+# this file but leaves flame_io_gen.* in sys.modules. The result is that you
+# reinstall, rescan, and keep running the OLD code with no sign of it. Purging
+# here means a rescan genuinely reloads, with no Flame restart.
+for _name in [m for m in list(sys.modules)
+              if m == "flame_io_gen" or m.startswith("flame_io_gen.")]:
+    del sys.modules[_name]
+
 _ERROR = None
 try:
     from flame_io_gen import actions as _actions
