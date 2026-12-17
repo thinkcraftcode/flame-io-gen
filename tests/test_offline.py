@@ -132,6 +132,21 @@ check("the 1080i preset Flame offered first is not the winner",
       str(scores))
 check("proxy ranks low", scores["proxy"] < scores["source res"])
 
+print("\nTLS — verification must never be silently disabled")
+from flame_io_gen import net as _net
+ctx = _net.context()
+import ssl as _ssl
+check("verification stays on", ctx.verify_mode == _ssl.CERT_REQUIRED,
+      str(ctx.verify_mode))
+check("hostname checking stays on", ctx.check_hostname is True)
+check("the bundle in use is named", bool(_net.ca_source()), _net.ca_source())
+check("no code path disables verification",
+      "CERT_NONE" not in (ROOT / "flame_io_gen" / "net.py").read_text())
+check("an SSL error gets an actionable explanation",
+      "keychain" in _net.explain(Exception("CERTIFICATE_VERIFY_FAILED")))
+check("a non-SSL error is passed through unchanged",
+      _net.explain(Exception("boom")) == "boom")
+
 print("\nthread safety — this class of bug ABORTS Flame, it does not raise")
 import ast as _ast, threading as _th
 

@@ -177,6 +177,21 @@ debugging Google's API before the traceback showed the call had never left
 Flame. Status messages are now labelled by stage, and the export path can be
 tested on its own.
 
+## TLS inside Flame
+
+Flame's bundled Python does not read the macOS keychain, so every https call
+fails with `unable to get local issuer certificate` until a CA bundle is
+found. `net.py` resolves one in order: `SSL_CERT_FILE`, the `ca_bundle`
+config value, certifi, `/etc/ssl/cert.pem`, and finally a bundle exported
+from the macOS keychains — which is the only one carrying a **corporate root
+installed by TLS-inspecting VPN software**, the usual case on a facility
+machine.
+
+Verification is never disabled, and a test asserts that. Client plates leave
+the building over these connections; an unverified link is not a fix.
+
+**AI > Test Connection** reports the bundle in use and reaches each service.
+
 ## The main-thread rule
 
 **Flame's API may only be touched from Flame's main thread.** Breaking this

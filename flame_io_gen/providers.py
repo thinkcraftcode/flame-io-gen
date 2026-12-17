@@ -2,16 +2,19 @@
 limits panel and Batch import never change. Google is the default."""
 import json, time, base64, pathlib, urllib.request
 try:
-    from . import models as G, client as GC
+    from . import models as G, client as GC, net
 except ImportError:            # Flame imported this file as a loose module
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import models as G, client as GC
+    import net
 
 def _req(url, data=None, headers=None, method=None):
-    r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with urllib.request.urlopen(r, timeout=300) as resp:
-        return resp.read()
+    try:
+        body, _ = net.request(url, data=data, headers=headers, method=method)
+        return body
+    except Exception as exc:
+        raise RuntimeError(net.explain(exc)) from None
 
 class Google:
     """Gemini Omni video editing, via the Interactions API."""

@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, threading, traceback
 
-BUILD = "88a9f29 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "4ee95ce (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -434,6 +434,15 @@ def probe(clip=None) -> str:
     batch = getattr(flame, "batch", None)
     lines.append(f"batch.import_clip  : "
                  f"{'yes' if callable(getattr(batch, 'import_clip', None)) else 'MISSING'}")
+
+    try:
+        try:
+            from . import net
+        except ImportError:
+            import net
+        lines.append(f"CA bundle          : {net.ca_source()}")
+    except Exception as exc:
+        lines.append(f"CA bundle          : unresolved ({exc})")
 
     attrs = exporter_attributes()
     if attrs:

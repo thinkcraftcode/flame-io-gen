@@ -164,6 +164,43 @@ def _test_export(selection):
     _dialog().show_report(msg)
 
 
+def _test_connection(_selection):
+    """Reach the services over TLS and stop. No clip, no export, no upload —
+    isolates certificate problems from everything else."""
+    try:
+        from . import net
+    except ImportError:
+        import net
+
+    lines = ["Connection test", "=" * 46,
+             f"build     : {compat.BUILD}",
+             f"CA bundle : {net.ca_source()}", ""]
+    for label, url in (
+            ("Google  ", "https://generativelanguage.googleapis.com/v1beta/models"),
+            ("Runway  ", "https://api.dev.runwayml.com/v1"),
+            ("GitHub  ", "https://api.github.com")):
+        try:
+            net.request(url, timeout=20)
+            lines.append(f"{label}: OK")
+        except Exception as exc:
+            text = str(exc)
+            if "HTTP 4" in text or "403" in text or "401" in text:
+                lines.append(f"{label}: TLS OK (server replied {text.splitlines()[0]})")
+            elif "CERTIFICATE_VERIFY_FAILED" in text:
+                lines.append(f"{label}: TLS FAILED — certificate not trusted")
+            else:
+                lines.append(f"{label}: {text.splitlines()[0]}")
+
+    if any("TLS FAILED" in ln for ln in lines):
+        lines += ["", "Flame's Python does not read the macOS keychain.",
+                  "If this machine is behind TLS-inspecting VPN software, put",
+                  "its root certificate in a .pem and set 'ca_bundle' in",
+                  "~/.config/flame-io-gen/config.json (or Settings...)."]
+    report = "\n".join(lines)
+    print(report)
+    _dialog().show_report(report)
+
+
 def _is_clip(selection):
     if len(selection) != 1:
         return False
@@ -205,6 +242,8 @@ def menu():
              "execute": _guard(_launch)},
             {"name": "Test Export Only", "isVisible": _is_clip,
              "execute": _guard(_test_export)},
+            {"name": "Test Connection",  "isVisible": _always,
+             "execute": _guard(_test_connection)},
             {"name": "Run Self Test",   "isVisible": _always,
              "execute": _guard(_self_test)},
         ],

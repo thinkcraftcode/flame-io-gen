@@ -171,6 +171,11 @@ class SettingsDialog(QtWidgets.QDialog):
         L.addRow("Google key", self.google)
         L.addRow("Runway key", self.runway)
 
+        self.ca = QtWidgets.QLineEdit(cfg.get("ca_bundle", ""))
+        self.ca.setPlaceholderText(
+            "optional — CA bundle .pem, if TLS fails behind a corporate VPN")
+        L.addRow("CA bundle", self.ca)
+
         self.preset = QtWidgets.QLineEdit(cfg.get("export_preset", ""))
         self.preset.setPlaceholderText(
             "optional — absolute path to a Flame export preset .xml")
@@ -201,4 +206,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cfg["google_api_key"] = self.google.text().strip()
         self.cfg["runway_api_key"] = self.runway.text().strip()
         self.cfg["export_preset"] = self.preset.text().strip()
+        self.cfg["ca_bundle"] = self.ca.text().strip()
+        try:                       # a new bundle must take effect at once
+            from . import net
+        except ImportError:
+            import net
+        net.reset()
         self.accept()

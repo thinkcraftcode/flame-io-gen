@@ -24,6 +24,13 @@ import time
 import urllib.error
 import urllib.request
 
+try:
+    from . import net
+except ImportError:            # Flame imported this file as a loose module
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    import net
+
 API = "https://generativelanguage.googleapis.com"
 
 # Every exchange is recorded here so a failure can be dumped to the job folder.
@@ -63,7 +70,8 @@ def _request(url, data=None, headers=None, method=None, timeout=300,
     elif sent is None:
         sent = f"<{len(data) if data else 0} bytes>"
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout,
+                                    context=net.context()) as resp:
             body = resp.read()
             _record(url, sent, True, body[:2000].decode("utf-8", "replace"))
             return body, resp.headers
@@ -77,7 +85,7 @@ def _request(url, data=None, headers=None, method=None, timeout=300,
         raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
     except Exception as exc:
         _record(url, sent, False, f"{type(exc).__name__}: {exc}")
-        raise
+        raise RuntimeError(net.explain(exc)) from None
 
 
 # --- Files API ------------------------------------------------------------

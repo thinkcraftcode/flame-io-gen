@@ -2,6 +2,7 @@ import json, os, pathlib
 CFG = pathlib.Path.home() / ".config" / "flame-io-gen" / "config.json"
 DEFAULTS = {"google_api_key": "", "runway_api_key": "", "default_service": "google",
             "default_model": "gemini-omni-1.2-flash",
+            "ca_bundle": "",       # pin a CA bundle .pem if TLS fails
             "export_preset": "",   # pin an absolute .xml path to override preset ranking
             "work_dir": str(pathlib.Path.home() / "flame-io-gen-jobs")}
 
