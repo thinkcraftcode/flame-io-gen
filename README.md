@@ -147,11 +147,17 @@ and `TabError`s print there and nowhere else.
 ## Tests
 
 ```bash
-python3 tests/test_offline.py
+python3 tests/test_offline.py                                    # no deps
+
+pip install PySide6-Essentials
+QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py           # builds the UI
 ```
 
-Stubs the `flame` module and exercises the compat fallbacks, the limits
-arithmetic and the provider contract. It will not tell you the script works in
+The first stubs the `flame` module and exercises the compat fallbacks, the
+limits arithmetic, the provider contract and hook registration. The second
+builds the real dialog headless and walks every service and model — worth the
+PySide install, because a single bad enum there makes the menu item do
+nothing at all in Flame with no error anywhere. It will not tell you the script works in
 Flame, but it catches the breakages that are embarrassing to find there.
 
 Adding a service means adding one class to `providers.py` with `list_models`,
@@ -164,6 +170,7 @@ automatically.
 - [x] Stop hardcoding the Flame API — runtime resolution plus a self test
 - [x] Offline test harness
 - [x] Get the menu to actually register (top-level hook file, not a package)
+- [x] PySide6 strict enums; headless dialog test; every action reports failures
 - [ ] **Run Self Test on the 2027.2 box** and fix whatever reports MISSING
 - [ ] First successful round-trip in Flame (Google, short clip)
 - [ ] Verify the Omni edit request/response shape against Google's docs

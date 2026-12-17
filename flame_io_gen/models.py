@@ -12,6 +12,9 @@ KNOWN = {
 RES_H = {"360p": 360, "720p": 720, "1080p": 1080, "4k": 2160}
 
 def list_models(api_key):
+    if not api_key:
+        return dict(KNOWN)        # no key yet: do not stall the dialog on a
+                                  # doomed network call before it can open
     try:
         with urllib.request.urlopen(f"{API}/models?key={api_key}&pageSize=200", timeout=10) as r:
             names = [m["name"].split("/")[-1] for m in json.load(r).get("models", [])]

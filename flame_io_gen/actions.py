@@ -119,12 +119,34 @@ def _always(selection):
     return True
 
 
+def _guard(fn):
+    """Flame swallows exceptions raised by a menu action: the item appears,
+    you click it, and absolutely nothing happens — no dialog, no error. Every
+    action goes through here so a failure is at least visible."""
+    def wrapped(selection):
+        try:
+            return fn(selection)
+        except Exception as exc:
+            compat.notify(f"{fn.__name__.lstrip('_')} failed: {exc}", "error", 12)
+            print("[flame-io-gen] " + traceback.format_exc())
+            try:
+                _dialog().show_report(
+                    f"{fn.__name__.lstrip('_')} failed\n\n"
+                    + traceback.format_exc())
+            except Exception:
+                pass
+    wrapped.__name__ = fn.__name__
+    return wrapped
+
+
 def menu():
     return [{
         "name": "AI",
         "actions": [
-            {"name": "Edit with AI...", "isVisible": _is_clip, "execute": _launch},
-            {"name": "Run Self Test",   "isVisible": _always,  "execute": _self_test},
+            {"name": "Edit with AI...", "isVisible": _is_clip,
+             "execute": _guard(_launch)},
+            {"name": "Run Self Test",   "isVisible": _always,
+             "execute": _guard(_self_test)},
         ],
     }]
 

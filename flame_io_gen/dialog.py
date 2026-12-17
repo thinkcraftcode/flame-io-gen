@@ -1,8 +1,27 @@
 """Options window. Flame ships PySide6 (2025+); falls back to PySide2."""
 try:
-    from PySide6 import QtWidgets
+    from PySide6 import QtWidgets, QtCore
 except ImportError:
-    from PySide2 import QtWidgets
+    from PySide2 import QtWidgets, QtCore
+
+# PySide6 enums are strict: passing a bare int where Qt wants an enum raises
+# TypeError, and inside Flame that surfaces as the menu item doing nothing at
+# all. Resolve each one by name, with the PySide2 spelling as a fallback.
+def _enum(root, *path):
+    obj = root
+    for name in path:
+        nxt = getattr(obj, name, None)
+        if nxt is None:                  # PySide2 flattens these onto the class
+            return getattr(root, path[-1])
+        obj = nxt
+    return obj
+
+_RICHTEXT = _enum(QtCore.Qt, "TextFormat", "RichText")
+_PASSWORD = _enum(QtWidgets.QLineEdit, "EchoMode", "Password")
+_OK       = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Ok")
+_CANCEL   = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Cancel")
+_CLOSE    = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Close")
+_ACCEPTED = _enum(QtWidgets.QDialog, "DialogCode", "Accepted")
 try:
     from . import models as M
     from . import compat
@@ -14,7 +33,7 @@ except ImportError:            # Flame imported this file as a loose module
 
 def ask_key(label="Gemini"):
     k, ok = QtWidgets.QInputDialog.getText(None, f"{label} API key", f"Paste your {label} API key:",
-                                           QtWidgets.QLineEdit.Password)
+                                           _PASSWORD)
     return k.strip() if ok else ""
 
 class OptionsDialog(QtWidgets.QDialog):
@@ -38,9 +57,9 @@ class OptionsDialog(QtWidgets.QDialog):
         self.inf = QtWidgets.QSpinBox(); self.outf = QtWidgets.QSpinBox()
         for s in (self.inf, self.outf): s.setRange(1, self.n)
         self.outf.setValue(self.n); L.addRow("In", self.inf); L.addRow("Out", self.outf)
-        self.limits = QtWidgets.QLabel(); self.limits.setTextFormat(1); L.addRow("Limits", self.limits)
-        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        bb.button(QtWidgets.QDialogButtonBox.Ok).setText("Send")
+        self.limits = QtWidgets.QLabel(); self.limits.setTextFormat(_RICHTEXT); L.addRow("Limits", self.limits)
+        bb = QtWidgets.QDialogButtonBox(_OK | _CANCEL)
+        bb.button(_OK).setText("Send")
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); L.addRow(bb)
         self.service.currentIndexChanged.connect(self._service_changed)
         self.model.currentIndexChanged.connect(self._model_changed)
@@ -85,7 +104,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self.limits.setText(html + "</table>")
 
     def run(self):
-        if self.exec() != QtWidgets.QDialog.Accepted: return None
+        if self.exec() != _ACCEPTED: return None
         nop = self.m[self.model.currentData()].get("no_prompt", False)
         if not nop and not self.prompt.toPlainText().strip(): return None
         return {"prompt": self.prompt.toPlainText().strip(), "model": self.model.currentData(),
@@ -94,8 +113,9 @@ class OptionsDialog(QtWidgets.QDialog):
                 "resolution": self.res.currentText(), "in": self.inf.value(), "out": self.outf.value()}
 
 
-def show_report(text):
-    """Scrollable, copyable self-test output."""
+def build_report(text):
+    """The report window, not yet shown. Split out from show_report so tests
+    can build it without blocking on a modal exec()."""
     d = QtWidgets.QDialog()
     d.setWindowTitle("flame-io-gen self test")
     d.resize(640, 480)
@@ -104,8 +124,13 @@ def show_report(text):
     box.setReadOnly(True)
     box.setStyleSheet("font-family: monospace;")
     lay.addWidget(box)
-    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    bb = QtWidgets.QDialogButtonBox(_CLOSE)
     bb.rejected.connect(d.reject)
     bb.accepted.connect(d.accept)
     lay.addWidget(bb)
-    d.exec()
+    return d
+
+
+def show_report(text):
+    """Scrollable, copyable self-test output."""
+    build_report(text).exec()
