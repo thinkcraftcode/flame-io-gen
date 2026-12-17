@@ -1,58 +1,121 @@
-"""Flame entry points. Runs the network job on a thread so Flame stays usable."""
-import os, threading, time, pathlib
-import flame
-from . import config, dialog
-from .providers import PROVIDERS, DEFAULT
+"""Flame entry points.
 
-def _export_clip(clip, out_dir, in_f, out_f):
-    """Export the selection to an H.264 mp4 via Flame's exporter.
-    TODO(verify on 2027): preset path; 2026 fallback uses the same API."""
-    exp = flame.PyExporter(); exp.foreground = True
-    preset = os.path.join(flame.PyExporter.get_presets_dir(
-        flame.PyExporter.PresetVisibility.Autodesk, flame.PyExporter.PresetType.Movie),
-        "QuickTime", "QuickTime (8-bit H.264).xml")
-    exp.export(clip, preset, out_dir)
-    return next(pathlib.Path(out_dir).glob("*.mov"), None) or next(pathlib.Path(out_dir).glob("*.mp4"))
+Everything that touches the network runs on a worker thread so Flame stays
+usable; everything that touches Flame goes back through compat.on_main_thread.
+"""
+from __future__ import annotations
+import pathlib, threading, time, traceback
 
-def _import_to_batch(path, label):
-    def _do():
-        b = flame.batch
-        clip = b.import_clip(str(path), "Schematic Reel 1")
-        clip.name = label
-    flame.schedule_idle_event(_do)   # must touch Flame from its main thread
+import flame                                   # noqa: F401  (present in Flame)
+from . import compat, config
+
+# dialog is imported lazily, inside the actions. It pulls in PySide, and if
+# that import fails at module load the whole package fails to register and
+# Flame shows no menu at all. Deferred, a PySide problem costs one action.
+from .providers import PROVIDERS
+
+MIN_SUPPORTED = (2026, 2)
+
 
 def _run_job(clip, opts, cfg):
-    job = pathlib.Path(cfg["work_dir"]) / time.strftime("%Y%m%d_%H%M%S"); job.mkdir(parents=True)
-    say = lambda s: flame.schedule_idle_event(lambda: flame.messages.show_in_console(f"{opts['service']}: {s}", "info", 6))
-    prov = PROVIDERS[opts["service"]]; key = cfg[prov.key_name]
+    job = pathlib.Path(cfg["work_dir"]) / time.strftime("%Y%m%d_%H%M%S")
+    job.mkdir(parents=True, exist_ok=True)
+
+    prov = PROVIDERS[opts["service"]]
+    key = cfg[prov.key_name]
+    tag = prov.label.split()[0]
+    say = lambda s: compat.notify(f"{tag}: {s}")
+
     try:
-        say("exporting"); src = _export_clip(clip, str(job), opts["in"], opts["out"])
+        say("exporting")
+        src = compat.export_clip(clip, str(job))
+
         say("uploading")
-        kw = {"w": opts["w"], "h": opts["h"], "out_format": opts.get("out_format")} if opts["service"] == "runway" else {}
-        uri, k = prov.run(key, opts["model"], src, opts["prompt"], opts["resolution"], say, **kw)
-        out = prov.download(k, uri, job / "result.mp4")
-        _import_to_batch(out, f"{opts['service']}_{opts['model']}_{opts['resolution']}")
+        kw = {"w": opts["w"], "h": opts["h"], "out_format": opts.get("out_format")} \
+            if opts["service"] == "runway" else {}
+        uri, dl_key = prov.run(key, opts["model"], src, opts["prompt"],
+                               opts["resolution"], say, **kw)
+
+        say("downloading")
+        out = prov.download(dl_key, uri, job / "result.mp4")
+
+        compat.import_to_batch(str(out), f"{opts['service']}_{opts['model']}")
         say("done — new clip in Batch")
-    except Exception as e:
-        say(f"failed: {e}")
+    except Exception as exc:
+        say(f"failed: {exc}")
+        print(traceback.format_exc())
+        (job / "error.log").write_text(traceback.format_exc())
+
 
 def _launch(selection):
+    from . import dialog
     cfg = config.load()
-    opts = dialog.OptionsDialog(selection[0], PROVIDERS, cfg).run()
-    if not opts: return
+    clip = selection[0]
+
+    opts = dialog.OptionsDialog(clip, PROVIDERS, cfg).run()
+    if not opts:
+        return
+
     prov = PROVIDERS[opts["service"]]
     if not cfg[prov.key_name]:
         cfg[prov.key_name] = dialog.ask_key(prov.label)
-        if not cfg[prov.key_name]: return
+        if not cfg[prov.key_name]:
+            return
         config.save(cfg)
-    threading.Thread(target=_run_job, args=(selection[0], opts, cfg), daemon=True).start()
 
-def _is_clip(sel):
-    return len(sel) == 1 and isinstance(sel[0], (flame.PyClipNode, flame.PyClip))
+    threading.Thread(target=_run_job, args=(clip, opts, cfg), daemon=True).start()
+
+
+def _self_test(selection):
+    """Prints what the API probe resolved and writes it beside the job folder.
+    Run this first on any new Flame version and send me the report."""
+    clip = selection[0] if selection else None
+    report = compat.probe(clip)
+    if not compat.at_least(*MIN_SUPPORTED):
+        report += (f"\n\nNOTE: built for Flame 2027.2, tested back to "
+                   f"{MIN_SUPPORTED[0]}.{MIN_SUPPORTED[1]}. This reports "
+                   f"{'.'.join(map(str, compat.version()))}.")
+    print(report)
+    out = pathlib.Path(config.load()["work_dir"]) / "selftest.txt"
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(report)
+        compat.notify(f"Self test written to {out}", "info", 10)
+    except Exception:
+        compat.notify("Self test printed to the shell", "info", 10)
+    try:
+        from . import dialog
+        dialog.show_report(report)
+    except Exception:
+        pass                 # the report is already printed and on disk
+
+
+def _is_clip(selection):
+    if len(selection) != 1:
+        return False
+    types = tuple(t for t in (getattr(flame, "PyClipNode", None),
+                              getattr(flame, "PyClip", None),
+                              getattr(flame, "PySegment", None)) if t)
+    return isinstance(selection[0], types) if types else False
+
+
+def _always(selection):
+    return True
+
+
+def _actions():
+    return [{
+        "name": "AI",
+        "actions": [
+            {"name": "Edit with AI...", "isVisible": _is_clip, "execute": _launch},
+            {"name": "Run Self Test",   "isVisible": _always,  "execute": _self_test},
+        ],
+    }]
+
 
 def get_batch_custom_ui_actions():
-    return [{"name": "AI", "actions": [
-        {"name": "Edit with AI...", "isVisible": _is_clip, "execute": _launch}]}]
+    return _actions()
+
 
 def get_media_panel_custom_ui_actions():
-    return get_batch_custom_ui_actions()
+    return _actions()

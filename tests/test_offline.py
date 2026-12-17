@@ -1,0 +1,95 @@
+"""Offline checks — run without Flame, without network, without API keys.
+
+    python3 tests/test_offline.py
+
+Catches the dumb breakages (import errors, bad fallbacks, limits arithmetic)
+before the package ever reaches a Flame box.
+"""
+import os, sys, types, pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+# --- stub the flame module so the package imports off-box -------------------
+class _FakeClip:
+    name = "A001_C003_plate"
+    width, height = 3840, 2160
+    frame_rate = "25 fps"
+    class duration:            # Flame wraps frame counts
+        frame = 432
+
+fake = types.ModuleType("flame")
+fake.PyClip = _FakeClip
+fake.PyClipNode = _FakeClip
+sys.modules["flame"] = fake
+
+from flame_io_gen import compat, models                      # noqa: E402
+
+FAILS = []
+def check(label, cond, detail=""):
+    print(f"  {'PASS' if cond else 'FAIL'}  {label}{'  ' + detail if detail else ''}")
+    if not cond:
+        FAILS.append(label)
+
+print("\ncompat degrades cleanly with a stub flame module")
+check("version() returns a triple", compat.version() == (0, 0, 0))
+check("at_least() is False when unknown", compat.at_least(2027, 2) is False)
+check("notify() does not raise", compat.notify("test") is None)
+check("find_movie_preset() returns None", compat.find_movie_preset() is None)
+
+print("\nclip_info parses Flame's wrapped types")
+info = compat.clip_info(_FakeClip())
+check("width", info["width"] == 3840, str(info["width"]))
+check("height", info["height"] == 2160, str(info["height"]))
+check("fps from '25 fps' string", info["fps"] == 25.0, str(info["fps"]))
+check("frames from duration.frame", info["frames"] == 432, str(info["frames"]))
+
+print("\nclip_info survives a clip with nothing on it")
+bare = compat.clip_info(types.SimpleNamespace())
+check("falls back to 1920x1080", (bare["width"], bare["height"]) == (1920, 1080))
+check("falls back to 24 fps", bare["fps"] == 24.0)
+
+print("\npre-flight limits")
+omni = models.KNOWN["gemini-omni-1.2-flash"]
+rows = models.preflight(3840, 2160, 25.0, 432, omni, "1080p")
+flags = {r[0]: r[3] for r in rows}
+check("downscale flagged", flags["Resolution"] is True)
+check("25 -> 24 fps flagged", flags["Frame rate"] is True)
+check("17.3s -> 15s flagged", flags["Duration"] is True)
+
+same = models.preflight(1920, 1080, 24.0, 240, omni, "1080p")
+check("nothing flagged when it all fits",
+      not any(r[3] for r in same), str([r[3] for r in same]))
+
+print("\nproviders")
+from flame_io_gen.providers import PROVIDERS, DEFAULT       # noqa: E402
+check("google is the default", DEFAULT == "google")
+for name, prov in PROVIDERS.items():
+    for m in ("list_models", "run", "download"):
+        check(f"{name}.{m}", callable(getattr(prov, m, None)))
+    check(f"{name}.key_name", isinstance(getattr(prov, "key_name", None), str))
+
+rw = PROVIDERS["runway"]
+check("ruby appears in runway models", "ruby" in rw.list_models(""))
+check("ruby needs no prompt", rw.list_models("")["ruby"].get("no_prompt") is True)
+check("16:9 picks 1280:720", rw._ratio(1920, 1080) == "1280:720",
+      rw._ratio(1920, 1080))
+check("9:16 picks 720:1280", rw._ratio(1080, 1920) == "720:1280",
+      rw._ratio(1080, 1920))
+
+print("\nconfig")
+os.environ["FLAME_IOGEN_GOOGLE_KEY"] = "env-override"
+from flame_io_gen import config                              # noqa: E402
+check("env var overrides the file", config.load()["google_api_key"] == "env-override")
+del os.environ["FLAME_IOGEN_GOOGLE_KEY"]
+
+print("\nself-test probe")
+report = compat.probe(_FakeClip())
+check("probe mentions the preset", "H.264 preset" in report)
+check("probe reports the clip", "selected clip type" in report)
+
+print()
+if FAILS:
+    print(f"{len(FAILS)} FAILED: {', '.join(FAILS)}")
+    sys.exit(1)
+print("all passed")

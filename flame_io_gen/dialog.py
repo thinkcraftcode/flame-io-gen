@@ -4,6 +4,7 @@ try:
 except ImportError:
     from PySide2 import QtWidgets
 from . import models as M
+from . import compat
 
 def ask_key(label="Gemini"):
     k, ok = QtWidgets.QInputDialog.getText(None, f"{label} API key", f"Paste your {label} API key:",
@@ -14,9 +15,10 @@ class OptionsDialog(QtWidgets.QDialog):
     def __init__(self, clip, providers, cfg):
         super().__init__(); self.setWindowTitle("Edit with AI"); self.resize(520, 460)
         self.providers, self.cfg, self.m = providers, cfg, {}
-        self.w, self.h = clip.width, clip.height          # TODO(verify attr names on PyClipNode)
-        self.fps = float(str(clip.frame_rate).split()[0])
-        self.n = int(clip.duration.frame)
+        info = compat.clip_info(clip)                 # version-tolerant probing
+        self.w, self.h = info["width"], info["height"]
+        self.fps = info["fps"]
+        self.n = max(1, info["frames"])
         L = QtWidgets.QFormLayout(self)
         self.prompt = QtWidgets.QPlainTextEdit(); L.addRow("Prompt", self.prompt)
         self.service = QtWidgets.QComboBox()
@@ -84,3 +86,20 @@ class OptionsDialog(QtWidgets.QDialog):
                 "service": self.service.currentData(), "w": self.w, "h": self.h,
                 "out_format": self.fmt.currentData() if self.fmt.isVisible() else None,
                 "resolution": self.res.currentText(), "in": self.inf.value(), "out": self.outf.value()}
+
+
+def show_report(text):
+    """Scrollable, copyable self-test output."""
+    d = QtWidgets.QDialog()
+    d.setWindowTitle("flame-io-gen self test")
+    d.resize(640, 480)
+    lay = QtWidgets.QVBoxLayout(d)
+    box = QtWidgets.QPlainTextEdit(text)
+    box.setReadOnly(True)
+    box.setStyleSheet("font-family: monospace;")
+    lay.addWidget(box)
+    bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    bb.rejected.connect(d.reject)
+    bb.accepted.connect(d.accept)
+    lay.addWidget(bb)
+    d.exec()

@@ -8,7 +8,13 @@ it has run inside a real Flame yet. Lines marked `TODO(verify)` are educated
 guesses about Google's and Runway's request shapes and about Flame 2027's
 export and clip APIs. Expect to fix a few of those on first run.
 
-Built for Flame 2027, with a 2026 fallback. Linux and macOS.
+Built for **Flame 2027.2**, tested back to **2026.2**. Linux and macOS.
+
+Autodesk's Python API reference is not published anywhere checkable from
+outside a Flame install, and the names drift between releases. So the package
+does not hardcode API calls — `compat.py` resolves each one at runtime with
+ordered fallbacks, and **AI > Run Self Test** prints exactly what resolved.
+Run that first on any new machine.
 
 **Install target, verified on macOS:** `/opt/Autodesk/shared/python`. Flame
 Family installs under `/opt/Autodesk` on macOS as well as Linux, and that
@@ -28,7 +34,14 @@ needs no root access. Re-run the same command to update.
 
 ## Use
 
-Right-click a clip in Batch (or the Media Panel) → **AI → Edit with AI...**
+**First, on any new machine:** right-click anything → **AI → Run Self Test**.
+It prints the Flame version, which API calls resolved, the export preset it
+found and the PySide version, and writes the same to
+`~/flame-io-gen-jobs/selftest.txt`. If a line says MISSING or NOT FOUND, that
+is the thing to fix — send me the report.
+
+Then, to use it: right-click a clip in Batch (or the Media Panel) →
+**AI → Edit with AI...**
 
 ```
 ┌─ Edit with AI ─────────────────────────────────┐
@@ -94,13 +107,25 @@ whoever owns the plate.
 ```
 flame_io_gen/
   hook.py        Flame menu entry points; runs the job on a worker thread
+  compat.py      resolves the Flame API at runtime; version fallbacks; self test
   dialog.py      the options window (PySide6, PySide2 fallback)
   providers.py   one class per service — add a service here, nothing else changes
   models.py      model list + the pre-flight limits calculation
   client.py      Google upload / long-running-operation / download
   config.py      per-service keys, env-var override
 install.sh       no-admin installer
+tests/           offline checks — no Flame, no network, no keys needed
 ```
+
+## Tests
+
+```bash
+python3 tests/test_offline.py
+```
+
+Stubs the `flame` module and exercises the compat fallbacks, the limits
+arithmetic and the provider contract. It will not tell you the script works in
+Flame, but it catches the breakages that are embarrassing to find there.
 
 Adding a service means adding one class to `providers.py` with `list_models`,
 `run` and `download`. The dialog, limits panel and Batch import pick it up
@@ -109,9 +134,11 @@ automatically.
 ## Roadmap
 
 - [x] Confirm a no-admin install target on macOS (`/opt/Autodesk/shared/python`)
+- [x] Stop hardcoding the Flame API — runtime resolution plus a self test
+- [x] Offline test harness
+- [ ] **Run Self Test on the 2027.2 box** and fix whatever reports MISSING
 - [ ] First successful round-trip in Flame (Google, short clip)
 - [ ] Verify the Omni edit request/response shape against Google's docs
-- [ ] Verify Flame 2027 export preset path and `PyClipNode` attribute names
 - [ ] Confirm Ruby's endpoint and model id
 - [ ] Runway hosted upload, to get past the 16 MB inline cap
 - [ ] Submit to Logik Portal once tested

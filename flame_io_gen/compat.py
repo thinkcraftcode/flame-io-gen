@@ -1,0 +1,266 @@
+"""Flame API compatibility layer.
+
+Target: Flame 2027.2. Falls back to 2026.2 and, where it costs nothing, older.
+
+Why this file exists: Autodesk's Python API reference is not published in a
+form that can be checked from outside a Flame install, and the names drift
+between releases. So nothing here hardcodes a single call. Every function
+tries the documented name first, then known alternates, then degrades to
+something harmless. `probe()` reports exactly what resolved on this machine,
+which is what the "Run Self Test" menu item prints.
+
+Rule for anything added here: never raise into Flame's UI thread. A hook that
+throws on load can get the whole package ignored.
+"""
+from __future__ import annotations
+import os, glob, traceback
+
+try:
+    import flame
+except ImportError:          # importable outside Flame for testing
+    flame = None
+
+
+# --- version ------------------------------------------------------------
+def version() -> tuple[int, int, int]:
+    """(major, minor, patch). (0,0,0) when it cannot be determined."""
+    if flame is None:
+        return (0, 0, 0)
+    for getter in ("get_version", "get_version_major"):
+        fn = getattr(flame, getter, None)
+        if not callable(fn):
+            continue
+        try:
+            if getter == "get_version":
+                parts = str(fn()).split(".")
+            else:
+                parts = [fn()]
+                for extra in ("get_version_minor", "get_version_patch"):
+                    g = getattr(flame, extra, None)
+                    if callable(g):
+                        parts.append(g())
+            nums = []
+            for p in parts[:3]:
+                digits = "".join(ch for ch in str(p) if ch.isdigit())
+                nums.append(int(digits) if digits else 0)
+            while len(nums) < 3:
+                nums.append(0)
+            return tuple(nums[:3])            # type: ignore[return-value]
+        except Exception:
+            continue
+    return (0, 0, 0)
+
+
+def at_least(major: int, minor: int = 0) -> bool:
+    v = version()
+    return v[0] > major or (v[0] == major and v[1] >= minor)
+
+
+# --- talking to the artist ----------------------------------------------
+def notify(message: str, kind: str = "info", seconds: int = 6) -> None:
+    """Status line in Flame's console. Never raises."""
+    try:
+        msgs = getattr(flame, "messages", None)
+        show = getattr(msgs, "show_in_console", None) if msgs else None
+        if callable(show):
+            show(message, kind, seconds)
+            return
+    except Exception:
+        pass
+    print(f"[flame-io-gen] {message}")
+
+
+def on_main_thread(fn) -> None:
+    """Run fn on Flame's main thread. Touching Flame from a worker thread is
+    the quickest way to crash the application, so every import and UI call
+    from the job thread goes through here."""
+    sched = getattr(flame, "schedule_idle_event", None)
+    if callable(sched):
+        try:
+            sched(fn)
+            return
+        except Exception:
+            pass
+    fn()                                       # outside Flame, or no scheduler
+
+
+# --- export --------------------------------------------------------------
+# Preset layout has moved between releases, so we search rather than hardcode.
+_PRESET_HINTS = ("h.264", "h264")
+
+
+def find_movie_preset() -> str | None:
+    """Absolute path to an H.264 QuickTime export preset, or None."""
+    roots: list[str] = []
+    exporter = getattr(flame, "PyExporter", None)
+    if exporter is not None:
+        getter = getattr(exporter, "get_presets_dir", None)
+        vis = getattr(exporter, "PresetVisibility", None)
+        typ = getattr(exporter, "PresetType", None)
+        if callable(getter) and vis is not None and typ is not None:
+            for v in ("Autodesk", "Shared", "Project"):
+                for t in ("Movie", "Sequence_Publish", "Image_Sequence"):
+                    try:
+                        roots.append(getter(getattr(vis, v), getattr(typ, t)))
+                    except Exception:
+                        continue
+        base = getattr(exporter, "get_presets_base_dir", None)
+        if callable(base) and vis is not None:
+            for v in ("Autodesk", "Shared", "Project"):
+                try:
+                    roots.append(base(getattr(vis, v)))
+                except Exception:
+                    continue
+    roots += ["/opt/Autodesk/shared/export/presets",
+              "/opt/Autodesk/presets"]
+
+    seen: set[str] = set()
+    for root in roots:
+        if not root or root in seen or not os.path.isdir(root):
+            continue
+        seen.add(root)
+        for path in sorted(glob.glob(os.path.join(root, "**", "*.xml"),
+                                     recursive=True)):
+            name = os.path.basename(path).lower()
+            if any(h in name for h in _PRESET_HINTS):
+                return path
+    return None
+
+
+def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
+    """Export one clip to out_dir as a movie. Returns the written file path."""
+    preset = preset or find_movie_preset()
+    if not preset:
+        raise RuntimeError(
+            "No H.264 export preset found. Run AI > Run Self Test and send the "
+            "report — the preset folder layout differs on this machine.")
+    exporter = flame.PyExporter()
+    exporter.foreground = True
+    exporter.export(clip, preset, out_dir)
+
+    written = [p for ext in ("mov", "mp4", "m4v")
+               for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
+    if not written:
+        raise RuntimeError(f"Export produced no movie file in {out_dir}")
+    return max(written, key=os.path.getmtime)
+
+
+# --- clip metadata --------------------------------------------------------
+def _first_attr(obj, names, default=None):
+    for n in names:
+        if not hasattr(obj, n):
+            continue
+        try:
+            v = getattr(obj, n)
+            v = v() if callable(v) else v
+            if v is not None:
+                return v
+        except Exception:
+            continue
+    return default
+
+
+def _to_number(value, default: float) -> float:
+    """Flame returns wrapped types and strings like '23.976 fps'."""
+    if value is None:
+        return default
+    for probe in (value, getattr(value, "frame", None),
+                  getattr(value, "value", None)):
+        if probe is None:
+            continue
+        try:
+            return float(probe)
+        except (TypeError, ValueError):
+            pass
+    text = "".join(ch for ch in str(value) if ch.isdigit() or ch == ".")
+    try:
+        return float(text)
+    except ValueError:
+        return default
+
+
+def clip_info(clip) -> dict:
+    """Width, height, fps and frame count, with sane fallbacks."""
+    return {
+        "width":  int(_to_number(_first_attr(clip, ("width",)), 1920)),
+        "height": int(_to_number(_first_attr(clip, ("height",)), 1080)),
+        "fps":    _to_number(_first_attr(clip, ("frame_rate", "framerate")), 24.0),
+        "frames": int(_to_number(_first_attr(clip, ("duration", "no_of_frames")), 1)),
+        "name":   str(_first_attr(clip, ("name",), "clip")),
+    }
+
+
+# --- import back into Batch ----------------------------------------------
+def import_to_batch(path: str, label: str) -> None:
+    """Bring a rendered file back as a node in the current Batch setup."""
+    def _do():
+        try:
+            batch = getattr(flame, "batch", None)
+            if batch is None:
+                notify("No Batch open — result left on disk", "warning")
+                return
+            node = None
+            importer = getattr(batch, "import_clip", None)
+            if callable(importer):
+                for args in ((path, "Schematic Reel 1"), (path,)):
+                    try:
+                        node = importer(*args)
+                        break
+                    except Exception:
+                        continue
+            if node is None:
+                notify(f"Imported nothing — file is at {path}", "warning")
+                return
+            try:
+                node.name = label
+            except Exception:
+                pass
+        except Exception:
+            notify(f"Import failed, file is at {path}", "error")
+            print(traceback.format_exc())
+    on_main_thread(_do)
+
+
+# --- self test -----------------------------------------------------------
+def probe(clip=None) -> str:
+    """Human-readable report of what resolved on this machine."""
+    lines = ["flame-io-gen self test", "=" * 48]
+    lines.append(f"flame module       : {'yes' if flame else 'NOT IMPORTABLE'}")
+    lines.append(f"version            : {'.'.join(map(str, version()))}")
+
+    for name in ("messages", "schedule_idle_event", "batch", "PyExporter",
+                 "projects"):
+        lines.append(f"flame.{name:<13}: {'yes' if hasattr(flame, name) else 'MISSING'}")
+
+    show = getattr(getattr(flame, "messages", None), "show_in_console", None)
+    lines.append(f"show_in_console    : {'yes' if callable(show) else 'MISSING'}")
+
+    batch = getattr(flame, "batch", None)
+    lines.append(f"batch.import_clip  : "
+                 f"{'yes' if callable(getattr(batch, 'import_clip', None)) else 'MISSING'}")
+
+    preset = find_movie_preset()
+    lines.append(f"H.264 preset       : {preset or 'NOT FOUND'}")
+
+    try:
+        from PySide6 import __version__ as pv
+        lines.append(f"PySide             : 6 ({pv})")
+    except ImportError:
+        try:
+            from PySide2 import __version__ as pv
+            lines.append(f"PySide             : 2 ({pv})")
+        except ImportError:
+            lines.append("PySide             : NEITHER 6 NOR 2")
+
+    if clip is not None:
+        lines.append("-" * 48)
+        lines.append(f"selected clip type : {type(clip).__name__}")
+        for k, v in clip_info(clip).items():
+            lines.append(f"  {k:<17}: {v}")
+        present = [a for a in ("width", "height", "frame_rate", "duration",
+                               "bit_depth", "ratio", "name")
+                   if hasattr(clip, a)]
+        lines.append(f"  attrs present    : {', '.join(present) or 'none'}")
+
+    lines.append("=" * 48)
+    return "\n".join(lines)
