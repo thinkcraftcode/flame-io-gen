@@ -14,6 +14,8 @@ def _req(url, data=None, headers=None, method=None):
     try:
         body, _ = net.request(url, data=data, headers=headers, method=method)
         return body
+    except net.HTTPError:
+        raise                      # keeps the service's field-level reply
     except Exception as exc:
         raise RuntimeError(net.explain(exc)) from None
 
@@ -147,6 +149,8 @@ class Venice:
     _VIDEO_OUT_ONLY = ("text-to-video", "image-to-video",
                        "reference-to-video", "t2v", "i2v", "r2v")
 
+    _constraints: dict = {}
+
     def _headers(self, key):
         return {"Authorization": f"Bearer {key}",
                 "Content-Type": "application/json"}
@@ -215,6 +219,7 @@ class Venice:
                            or ["720p", "1080p"])
 
             pretty = str(mid).replace("-", " ").title()
+            self._constraints[str(mid)] = constraints
             out[str(mid)] = {
                 "label": pretty,
                 "vendor": self._vendor_for(str(mid)),
@@ -253,30 +258,70 @@ class Venice:
             body["resolution"] = resolution
         elif resolution and resolution.endswith("x"):          # upscale models
             body["upscale_factor"] = int(resolution.rstrip("x"))
-        if h and w:
-            body["aspect_ratio"] = "9:16" if h > w else "16:9"
 
-        # duration is required and its allowed values differ per model, so
-        # try the clip's own length first, then the documented wildcards.
+        # Build only the fields this model declares. Venice rejects the whole
+        # request for an unsupported one — gemini-omni video-to-video does not
+        # take aspect_ratio at all.
+        limits = self._constraints.get(model, {})
+        allowed_ratios = limits.get("aspect_ratios") or []
+        if allowed_ratios:
+            wanted_ratio = "9:16" if h > w else "16:9"
+            if wanted_ratio in allowed_ratios:
+                body["aspect_ratio"] = wanted_ratio
+
+        allowed_res = limits.get("resolutions") or []
+        if "resolution" in body and allowed_res and body["resolution"] not in allowed_res:
+            del body["resolution"]
+
+        allowed_durations = [str(d) for d in (limits.get("durations") or [])]
         wanted = f"{int(round(seconds))}s" if seconds else None
-        ladder = [d for d in (wanted, "auto", "5s", "10s", "-1") if d]
+        if allowed_durations:
+            if wanted not in allowed_durations:
+                wanted = allowed_durations[0]
+            ladder = [wanted] + [d for d in allowed_durations if d != wanted]
+        else:
+            ladder = [d for d in (wanted, "5s") if d]
+
         queued = None
         last = None
         for duration in dict.fromkeys(ladder):
             body["duration"] = duration
-            try:
-                queued = json.loads(_req(f"{self.API}/video/queue",
-                                         json.dumps(body).encode(),
-                                         self._headers(key)))
+
+            # Venice names the offending field and why. Act on that instead of
+            # retrying the same request with a different guess.
+            for _ in range(4):
+                try:
+                    queued = json.loads(_req(f"{self.API}/video/queue",
+                                             json.dumps(body).encode(),
+                                             self._headers(key)))
+                    break
+                except net.HTTPError as exc:
+                    last = exc
+                    if exc.status != 400:
+                        raise RuntimeError(str(exc)) from None
+                    problems = exc.field_problems()
+                    if not problems:
+                        break
+                    fixed = False
+                    for field, message in problems.items():
+                        low = message.lower()
+                        if "does not support" in low and field in body:
+                            say(f"{field} not supported by this model — dropping it")
+                            del body[field]
+                            fixed = True
+                        elif field == "duration" and "positive number" in low:
+                            if seconds:
+                                body["duration"] = int(max(1, round(seconds)))
+                                fixed = True
+                    if not fixed:
+                        break
+                except RuntimeError as exc:
+                    last = exc
+                    raise
+            if queued is not None:
                 break
-            except RuntimeError as exc:
-                last = exc
-                if "HTTP 400" not in str(exc):
-                    raise          # auth, quota or size: another value will
-                say(f"duration {duration} refused, trying another")
         if queued is None:
-            raise RuntimeError(f"{last}  (tried durations: "
-                               f"{', '.join(dict.fromkeys(ladder))})")
+            raise RuntimeError(str(last) if last else "Venice refused the job")
 
         queue_id = queued.get("queue_id") or queued.get("id")
         if not queue_id:

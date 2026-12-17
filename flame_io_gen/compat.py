@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "7709180 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "045a34e (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame

@@ -106,6 +106,67 @@ check("text/image/reference-only models are excluded",
 check("capability data can promote a model the id does not describe",
       V._mode_for("mystery-model", {"modes": ["Video to Video"]}) == "v2v")
 
+print("\nvenice builds the request to fit the model, and heeds its reply")
+import json as _vj, tempfile as _vt, pathlib as _vp
+from flame_io_gen import net as _vnet
+
+_REJECT = ('{"details":{"aspect_ratio":{"_errors":["This model does not '
+           'support aspect_ratio"]}},"error":"Invalid request parameters",'
+           '"issues":[{"code":"custom","message":"This model does not support '
+           'aspect_ratio","path":["aspect_ratio"]}]}')
+
+_err = _vnet.HTTPError(400, "Invalid request parameters", _REJECT)
+check("the offending field is readable from the reply",
+      _err.field_problems() == {"aspect_ratio":
+                                "This model does not support aspect_ratio"},
+      str(_err.field_problems()))
+
+_sent = []
+def _fake_req(url, data=None, headers=None, method=None):
+    body = _vj.loads(data) if data else None
+    _sent.append((url, body))
+    if url.endswith("/video/queue"):
+        if "aspect_ratio" in body:
+            raise _vnet.HTTPError(400, "Invalid request parameters", _REJECT)
+        return _vj.dumps({"queue_id": "q"}).encode()
+    return _vj.dumps({"status": "completed",
+                      "download_url": "https://x/o.mp4"}).encode()
+
+
+from flame_io_gen import providers as _pm
+_real_req = _pm._req
+_pm._req = _fake_req
+try:
+    _V = _pm.Venice()
+    _clip = _vp.Path(_vt.mkdtemp()) / "c.mp4"
+    _clip.write_bytes(b"\x00\x00\x00\x20ftypisom" + b"z" * 9000)
+
+    _V._constraints = {"m": {"aspect_ratios": [], "resolutions": ["720p"],
+                             "durations": ["2s", "4s"]}}
+    _sent.clear()
+    _V.run("k", "m", _clip, "p", "720p", lambda m, **kw: None,
+           w=1920, h=1080, seconds=2)
+    _queues = [b for u, b in _sent if u.endswith("/video/queue")]
+    check("a model that takes no aspect_ratio is never sent one",
+          all("aspect_ratio" not in b for b in _queues), str(_queues[0].keys()))
+    check("it succeeds in a single request", len(_queues) == 1, str(len(_queues)))
+    check("duration comes from the model's own list",
+          _queues[0]["duration"] == "2s", str(_queues[0]["duration"]))
+
+    _V._constraints = {"m": {"aspect_ratios": ["16:9"], "resolutions": ["720p"],
+                             "durations": ["2s"]}}
+    _sent.clear()
+    _V.run("k", "m", _clip, "p", "720p", lambda m, **kw: None,
+           w=1920, h=1080, seconds=2)
+    _queues = [b for u, b in _sent if u.endswith("/video/queue")]
+    check("when the service rejects a field it is dropped and retried",
+          len(_queues) == 2 and "aspect_ratio" not in _queues[1],
+          str([sorted(b) for b in _queues]))
+    check("the retry is not another blind guess at duration",
+          _queues[0]["duration"] == _queues[1]["duration"])
+finally:
+    _pm._req = _real_req
+
 print("\nupload-size estimate drives the cap")
 est_720 = models.encoded_estimate_mb(1280, 720, 2)
 est_4k = models.encoded_estimate_mb(4608, 3164, 10)

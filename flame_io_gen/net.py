@@ -135,6 +135,47 @@ def reset() -> None:
     _context, _source = None, "not resolved"
 
 
+class HTTPError(RuntimeError):
+    """An HTTP failure that keeps the service's structured reply.
+
+    Services say precisely what is wrong — which field, and why. Raising only
+    a formatted string throws that away and leaves the caller retrying blind.
+    """
+
+    def __init__(self, status: int, message: str, body: str):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+        self.message = message
+        self.body = body
+
+    def payload(self) -> dict:
+        try:
+            parsed = json.loads(self.body)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+
+    def field_problems(self) -> dict:
+        """{field: message} from the service's own validation errors."""
+        out: dict = {}
+        for issue in self.payload().get("issues", []) or []:
+            if not isinstance(issue, dict):
+                continue
+            path = issue.get("path") or []
+            name = ".".join(str(x) for x in path) if path else ""
+            if name:
+                out[name] = str(issue.get("message", ""))
+        details = self.payload().get("details", {})
+        if isinstance(details, dict):
+            for name, info in details.items():
+                if name.startswith("_") or name in out:
+                    continue
+                errs = (info or {}).get("_errors") if isinstance(info, dict) else None
+                if errs:
+                    out[name] = str(errs[0])
+        return out
+
+
 # Every exchange is recorded so a failure can be written to the job log. An
 # HTTP error carries the service's own message in its body; without it all you
 # get is "HTTP Error 400: Bad Request", which says nothing.
@@ -190,7 +231,7 @@ def request(url, data=None, headers=None, method=None, timeout=300):
         except Exception:
             msg = body[:500] or exc.reason
         _record(url, sent, False, body)
-        raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
+        raise HTTPError(exc.code, str(msg), body) from None
     except Exception as exc:
         _record(url, sent, False, f"{type(exc).__name__}: {exc}")
         raise
