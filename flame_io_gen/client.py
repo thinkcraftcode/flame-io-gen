@@ -82,6 +82,12 @@ def _request(url, data=None, headers=None, method=None, timeout=300,
         except Exception:
             msg = body[:500]
         _record(url, sent, False, body)
+        if exc.code == 429 and "limit: 0" in msg:
+            raise RuntimeError(
+                "This model is not available on your Google plan — the quota "
+                "is zero, so no amount of waiting will help. Enable billing "
+                "for the API key's project at "
+                "https://aistudio.google.com/rate-limit\n\n" + msg) from None
         raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
     except Exception as exc:
         _record(url, sent, False, f"{type(exc).__name__}: {exc}")
@@ -171,8 +177,11 @@ def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
             return json.loads(body)
         except RuntimeError as exc:
             last = exc
-            if "HTTP 4" not in str(exc):
-                raise               # a server-side or timeout failure: stop
+            # Only a malformed request is worth re-sending in the other shape.
+            # Retrying a 429 bills a second rejection and deepens the rate
+            # limit; 401/403 will not change either.
+            if "HTTP 400" not in str(exc):
+                raise
     raise RuntimeError(f"{last}  (tried both documented input shapes)")
 
 
