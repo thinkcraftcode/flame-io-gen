@@ -23,30 +23,24 @@ for every installed Flame version.
 
 ## Install (no admin rights)
 
-This repo is **private**, so there is no anonymous download — a
-`raw.githubusercontent.com` one-liner returns 404. Clone it first:
+```bash
+curl -fsSL https://raw.githubusercontent.com/thinkcraftcode/flame-io-gen/main/install.sh | bash
+```
+
+Then in Flame: **Python > Rescan Python Hooks**.
+
+Or from a clone, which is better if you want to pull updates:
 
 ```bash
 git clone https://github.com/thinkcraftcode/flame-io-gen.git && cd flame-io-gen && ./install.sh
 ```
 
-(One line on purpose — split across two, a paste that joins them becomes
-`git clone URL cd flame-io-gen`, and git answers `fatal: Too many arguments`.)
-
-Then in Flame: **Python > Rescan Python Hooks**.
-
-On a headless box with no git credentials, use a personal access token:
-
-```bash
-GITHUB_TOKEN=ghp_xxx ./install.sh
-```
+Updating later is then `git pull && ./install.sh`.
 
 The installer writes to `/opt/Autodesk/shared/python`, which is user-writable
 on a normal Flame install, so no sudo. If nothing writable is found it falls
 back to `~/.flame-python` and prints the `DL_PYTHON_HOOK_PATH` line to add to
-Flame's launch environment. To update later: `git pull && ./install.sh`.
-
-If this ever goes public, the one-line curl install comes back.
+Flame's launch environment.
 
 ## Use
 
