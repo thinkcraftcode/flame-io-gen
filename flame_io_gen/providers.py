@@ -283,8 +283,18 @@ class Venice:
             raise RuntimeError(f"No queue_id in Venice's reply: {str(queued)[:300]}")
 
         say("generating")
-        deadline = time.time() + 1800
+        started = time.time()
+        deadline = started + 1800
+        last_told = 0.0
         while time.time() < deadline:
+            # There is no completion estimate in the API, so report elapsed
+            # time rather than leaving the status line silent for minutes.
+            waited = time.time() - started
+            if waited - last_told >= 30:
+                last_told = waited
+                say(f"generating — {int(waited // 60)}m{int(waited % 60):02d}s "
+                    f"elapsed (gives up at 30m)")
+
             payload = json.dumps({"queue_id": queue_id, "model": model}).encode()
             raw_body = _req(f"{self.API}/video/retrieve", payload,
                             self._headers(key))
@@ -305,7 +315,9 @@ class Venice:
                 raise RuntimeError(status.get("error") or state)
             time.sleep(8)
 
-        raise RuntimeError("Venice did not finish within 30 minutes")
+        raise RuntimeError(
+            f"Venice did not finish within 30 minutes (queue_id {queue_id}). "
+            "The job may still complete on their side.")
 
     def download(self, key, uri, dest):
         dest = pathlib.Path(dest)
