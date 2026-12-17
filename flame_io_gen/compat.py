@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "045a34e (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "68f3001 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -599,33 +599,151 @@ def clip_info(clip) -> dict:
 
 
 # --- import back into Batch ----------------------------------------------
-def import_to_batch(path: str, label: str) -> None:
-    """Bring a rendered file back as a node in the current Batch setup."""
+def plain(value) -> str:
+    """Text of a Flame attribute. str() on a PyAttribute keeps the quotes —
+    "'Schematic Reel 1'" — which then matches no reel by name."""
+    getter = getattr(value, "get_value", None)
+    if callable(getter):
+        try:
+            value = getter()
+        except Exception:
+            pass
+    return str(value).strip().strip("'\"")
+
+
+def safe_name(label: str, limit: int = 48) -> str:
+    cleaned = "".join(c if (c.isalnum() or c == "_") else "_" for c in label)
+    while "__" in cleaned:
+        cleaned = cleaned.replace("__", "_")
+    return cleaned.strip("_")[:limit] or "ai_result"
+
+
+def _batch_reel_names(batch) -> list[str]:
+    names: list[str] = []
+    for attr in ("reels", "shelf_reels"):
+        try:
+            for reel in (getattr(batch, attr, None) or []):
+                name = plain(getattr(reel, "name", ""))
+                if name and name not in names:
+                    names.append(name)
+        except Exception:
+            continue
+    return names
+
+
+def import_result(path: str, label: str) -> tuple[bool, str]:
+    """Bring a finished file into Flame. MUST run on the main thread.
+
+    Tries, in order, and stops at the first that works:
+      1. each existing reel of the current Batch, by its real name
+      2. the stock name "Schematic Reel 1"
+      3. a new Batch reel created for the purpose
+      4. the Media Panel, via flame.import_clips, on the Desktop or a library
+    Returns (ok, message). The message always names where the file is.
+    """
+    label = safe_name(label)
+    tried: list[str] = []
+
+    batch = getattr(flame, "batch", None)
+    importer = getattr(batch, "import_clip", None) if batch is not None else None
+
+    if callable(importer):
+        candidates = _batch_reel_names(batch)
+        if "Schematic Reel 1" not in candidates:
+            candidates.append("Schematic Reel 1")
+
+        def _try(reel_name):
+            try:
+                node = importer(path, reel_name)
+            except Exception as exc:
+                tried.append(f"Batch reel '{reel_name}': {exc}")
+                return None
+            if node is None:
+                tried.append(f"Batch reel '{reel_name}': returned nothing")
+            return node
+
+        for reel_name in candidates:
+            node = _try(reel_name)
+            if node is not None:
+                try:
+                    node.name = label
+                except Exception:
+                    pass
+                return True, f"imported into Batch reel '{reel_name}' as {label}"
+
+        creator = getattr(batch, "create_reel", None)
+        if callable(creator):
+            try:
+                creator("AI Results")
+                node = _try("AI Results")
+                if node is not None:
+                    try:
+                        node.name = label
+                    except Exception:
+                        pass
+                    return True, f"imported into new Batch reel 'AI Results' as {label}"
+            except Exception as exc:
+                tried.append(f"creating a Batch reel: {exc}")
+    else:
+        tried.append("no Batch with import_clip is available")
+
+    # Outside Batch: any Media Panel destination is better than nothing.
+    media_import = getattr(flame, "import_clips", None)
+    if callable(media_import):
+        destinations = []
+        try:
+            ws = flame.projects.current_project.current_workspace
+            for group in (ws.desktop.reel_groups or []):
+                for reel in (group.reels or []):
+                    destinations.append((f"Desktop reel '{plain(reel.name)}'", reel))
+            for lib in (ws.libraries or []):
+                destinations.append((f"library '{plain(lib.name)}'", lib))
+        except Exception as exc:
+            tried.append(f"finding a Media Panel destination: {exc}")
+        for where, dest in destinations[:6]:
+            try:
+                clips = media_import(path, dest)
+                if clips:
+                    try:
+                        clips[0].name = label
+                    except Exception:
+                        pass
+                    return True, f"imported into the Media Panel, {where}, as {label}"
+                tried.append(f"{where}: returned nothing")
+            except Exception as exc:
+                tried.append(f"{where}: {exc}")
+
+    return False, ("could not import it automatically.\n\nThe finished file "
+                   f"is here — drag it into Flame:\n{path}\n\nTried:\n  "
+                   + "\n  ".join(tried))
+
+
+def import_to_batch(path: str, label: str, on_done=None) -> None:
+    """Schedule import_result on Flame's main thread and report the outcome
+    where the artist will see it."""
     def _do():
         try:
-            batch = getattr(flame, "batch", None)
-            if batch is None:
-                notify("No Batch open — result left on disk", "warning")
-                return
-            node = None
-            importer = getattr(batch, "import_clip", None)
-            if callable(importer):
-                for args in ((path, "Schematic Reel 1"), (path,)):
-                    try:
-                        node = importer(*args)
-                        break
-                    except Exception:
-                        continue
-            if node is None:
-                notify(f"Imported nothing — file is at {path}", "warning")
-                return
+            ok, message = import_result(path, label)
+        except Exception:
+            ok, message = False, (f"import crashed.\n\nThe finished file is "
+                                  f"here:\n{path}\n\n{traceback.format_exc()}")
+        print(f"[flame-io-gen] {message}")
+        notify(("Done — " if ok else "Finished, but ") + message.splitlines()[0],
+               "info" if ok else "warning", 15)
+        if on_done:
             try:
-                node.name = label
+                on_done(ok, message)
             except Exception:
                 pass
-        except Exception:
-            notify(f"Import failed, file is at {path}", "error")
-            print(traceback.format_exc())
+        if not ok:                      # never leave the artist guessing
+            try:
+                try:
+                    from . import dialog
+                except ImportError:
+                    import dialog
+                dialog.show_report("The result is ready, but " + message)
+            except Exception:
+                pass
     on_main_thread(_do)
 
 

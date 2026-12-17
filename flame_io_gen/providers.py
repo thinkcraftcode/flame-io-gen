@@ -129,6 +129,7 @@ class Venice:
     key_name, label = "venice_api_key", "Venice"
     API = "https://api.venice.ai/api/v1"
     DEFAULT_MAX_MB = 25          # encoded size; overridable in config
+    POLL_SECONDS = 8
 
     # Venice model ids are prefixed by family. Map the known ones to a vendor
     # name; anything new falls back to its first id segment.
@@ -233,14 +234,100 @@ class Venice:
         return out
 
     # --- the job ------------------------------------------------------------
+    # Written against docs.venice.ai (video/queue and video/retrieve):
+    #
+    #   queue     duration is a STRING from an enum: "1s".."45s", "60s", and
+    #             the wildcards. For a model that takes an input video it must
+    #             be that video's length — "2s" — and the wildcards are
+    #             refused ("duration must be a positive number"). aspect_ratio
+    #             and resolution are each refused by models that lack them.
+    #             Reply: queue_id, and download_url for some models.
+    #   retrieve  HTTP 200 JSON {status: PROCESSING|COMPLETED,
+    #             average_execution_time, execution_duration} while working;
+    #             HTTP 200 video/mp4 — the file itself — when done, unless the
+    #             queue reply carried a download_url, in which case that is
+    #             fetched once status is COMPLETED.
+    #             422 = rejected (content policy etc.), 503 = busy, retry.
+    #
+    # A 400 from queue costs nothing — no generation starts — so it is safe to
+    # correct the request and resend within one job.
+    _OPTIONAL = ("aspect_ratio", "resolution", "negative_prompt", "audio",
+                 "upscale_factor")
+    _MIME = {".mp4": "video/mp4", ".m4v": "video/mp4",
+             ".mov": "video/quicktime", ".webm": "video/webm"}
+
+    def _durations_for(self, model, seconds):
+        """Values to try for duration, most likely first."""
+        import math
+        secs = float(seconds or 0) or 5.0
+        nearest = int(min(45, max(1, round(secs))))
+        up = int(min(45, max(1, math.ceil(secs))))
+        down = int(min(45, max(1, math.floor(secs))))
+        ladder = [f"{nearest}s", f"{up}s", f"{down}s"]
+
+        listed = [str(d) for d in
+                  (self._constraints.get(model, {}).get("durations") or [])]
+        numeric = []
+        for d in listed:
+            digits = "".join(c for c in d if c.isdigit())
+            if digits and d.strip().lower().endswith("s"):
+                numeric.append((abs(int(digits) - secs), f"{int(digits)}s"))
+        ladder += [d for _, d in sorted(numeric)]
+        # Wildcards last: an input-video model refuses them, but a model that
+        # lists nothing else may want one, and a refusal costs nothing.
+        ladder += [d for d in listed if not any(c.isdigit() for c in d)]
+        return list(dict.fromkeys(ladder))
+
+    def _queue(self, key, body, durations, say):
+        """POST /video/queue, correcting the request from the service's own
+        validation replies. Returns the parsed reply."""
+        step = 0
+        swapped_mime = False
+        last = None
+        for _ in range(len(durations) + len(self._OPTIONAL) + 3):
+            body["duration"] = durations[step]
+            try:
+                raw = _req(f"{self.API}/video/queue",
+                           json.dumps(body).encode(), self._headers(key))
+                return json.loads(raw)
+            except net.HTTPError as exc:
+                last = exc
+                if exc.status == 413:
+                    raise RuntimeError(
+                        "Venice refused the clip as too large (its limit is "
+                        "25 MB). Shorten the range or lower the Output "
+                        "resolution.") from None
+                if exc.status != 400:
+                    raise RuntimeError(exc.describe()) from None
+
+                progressed = False
+                for field, messages in exc.field_problems().items():
+                    root = field.split(".")[0]
+                    if root == "duration":
+                        if step + 1 < len(durations):
+                            say(f"duration {durations[step]} refused — "
+                                f"trying {durations[step + 1]}")
+                            step += 1
+                            progressed = True
+                    elif root in self._OPTIONAL and root in body:
+                        say(f"this model does not take {root} — dropping it")
+                        del body[root]
+                        progressed = True
+                    elif root == "video_url" and not swapped_mime:
+                        head, _, tail = body["video_url"].partition(";base64,")
+                        body["video_url"] = "data:video/mp4;base64," + tail
+                        swapped_mime = True
+                        progressed = head != "data:video/mp4"
+                if not progressed:
+                    raise RuntimeError(exc.describe()) from None
+        raise RuntimeError(last.describe() if last else "Venice refused the job")
+
     def run(self, key, model, src, prompt, resolution, say, w=1920, h=1080,
             out_format=None, seconds=None, raw=False, max_mb=None):
         p = pathlib.Path(src)
-        data = p.read_bytes()
-        encoded = base64.b64encode(data).decode()
+        encoded = base64.b64encode(p.read_bytes()).decode()
         size_mb = len(encoded) / 1e6
         cap = float(max_mb if max_mb is not None else self.DEFAULT_MAX_MB)
-
         if not raw and size_mb > cap:
             raise RuntimeError(
                 f"Encoded clip is {size_mb:.1f} MB, over the {cap:.0f} MB cap. "
@@ -248,129 +335,165 @@ class Venice:
         if raw and size_mb > cap:
             say(f"sending {size_mb:.0f} MB uncapped")
 
-        body: dict = {
-            "model": model,
-            "video_url": "data:video/mp4;base64," + encoded,
-        }
+        limits = self._constraints.get(model, {})
+        mime = self._MIME.get(p.suffix.lower(), "video/mp4")
+        body: dict = {"model": model,
+                      "video_url": f"data:{mime};base64,{encoded}"}
         if prompt:
             body["prompt"] = prompt
-        if resolution in ("360p", "480p", "720p", "1080p", "4k", "2160p"):
-            body["resolution"] = resolution
-        elif resolution and resolution.endswith("x"):          # upscale models
-            body["upscale_factor"] = int(resolution.rstrip("x"))
 
-        # Build only the fields this model declares. Venice rejects the whole
-        # request for an unsupported one — gemini-omni video-to-video does not
-        # take aspect_ratio at all.
-        limits = self._constraints.get(model, {})
-        allowed_ratios = limits.get("aspect_ratios") or []
-        if allowed_ratios:
-            wanted_ratio = "9:16" if h > w else "16:9"
-            if wanted_ratio in allowed_ratios:
-                body["aspect_ratio"] = wanted_ratio
+        res = str(resolution or "").strip().lower()
+        if res.endswith("x") and res[:-1].isdigit():            # upscale models
+            body["upscale_factor"] = int(res[:-1])
+        elif res and res != "source":
+            listed = [str(r).lower() for r in (limits.get("resolutions") or [])]
+            if not listed or res in listed:
+                body["resolution"] = res
 
-        allowed_res = limits.get("resolutions") or []
-        if "resolution" in body and allowed_res and body["resolution"] not in allowed_res:
-            del body["resolution"]
+        ratios = [str(r) for r in (limits.get("aspect_ratios") or [])]
+        if ratios:                       # only where the model lists them
+            want = "9:16" if h > w else "16:9"
+            if want in ratios:
+                body["aspect_ratio"] = want
 
-        allowed_durations = [str(d) for d in (limits.get("durations") or [])]
-        wanted = f"{int(round(seconds))}s" if seconds else None
-        if allowed_durations:
-            if wanted not in allowed_durations:
-                wanted = allowed_durations[0]
-            ladder = [wanted] + [d for d in allowed_durations if d != wanted]
-        else:
-            ladder = [d for d in (wanted, "5s") if d]
-
-        queued = None
-        last = None
-        for duration in dict.fromkeys(ladder):
-            body["duration"] = duration
-
-            # Venice names the offending field and why. Act on that instead of
-            # retrying the same request with a different guess.
-            for _ in range(4):
-                try:
-                    queued = json.loads(_req(f"{self.API}/video/queue",
-                                             json.dumps(body).encode(),
-                                             self._headers(key)))
-                    break
-                except net.HTTPError as exc:
-                    last = exc
-                    if exc.status != 400:
-                        raise RuntimeError(str(exc)) from None
-                    problems = exc.field_problems()
-                    if not problems:
-                        break
-                    fixed = False
-                    for field, message in problems.items():
-                        low = message.lower()
-                        if "does not support" in low and field in body:
-                            say(f"{field} not supported by this model — dropping it")
-                            del body[field]
-                            fixed = True
-                        elif field == "duration" and "positive number" in low:
-                            if seconds:
-                                body["duration"] = int(max(1, round(seconds)))
-                                fixed = True
-                    if not fixed:
-                        break
-                except RuntimeError as exc:
-                    last = exc
-                    raise
-            if queued is not None:
-                break
-        if queued is None:
-            raise RuntimeError(str(last) if last else "Venice refused the job")
-
+        queued = self._queue(key, body, self._durations_for(model, seconds), say)
         queue_id = queued.get("queue_id") or queued.get("id")
         if not queue_id:
-            raise RuntimeError(f"No queue_id in Venice's reply: {str(queued)[:300]}")
+            raise RuntimeError(
+                f"Venice accepted the job but returned no queue_id: "
+                f"{str(queued)[:300]}")
+        download_url = queued.get("download_url")
+        net.note("venice queued", {"queue_id": queue_id,
+                                   "has_download_url": bool(download_url),
+                                   "duration": body.get("duration")})
+        say(f"queued ({body.get('duration')}) — generating")
 
-        say("generating")
+        return self._wait(key, model, queue_id, download_url,
+                          p.parent / "venice_result.mp4", say), key
+
+    def _wait(self, key, model, queue_id, download_url, landing, say,
+              poll=None, limit=1800):
+        """Poll /video/retrieve until the video exists. Returns a URI that
+        download() understands."""
+        poll = self.POLL_SECONDS if poll is None else poll
+        payload = json.dumps({"queue_id": queue_id, "model": model}).encode()
         started = time.time()
-        deadline = started + 1800
-        last_told = 0.0
-        while time.time() < deadline:
-            # There is no completion estimate in the API, so report elapsed
-            # time rather than leaving the status line silent for minutes.
+        last_told = -999.0
+        last_state = None
+        strikes = 0
+        done_without_file = 0
+
+        while time.time() - started < limit:
+            try:
+                raw, headers = net.request(f"{self.API}/video/retrieve",
+                                           payload, self._headers(key),
+                                           record=False)
+                strikes = 0
+            except net.HTTPError as exc:
+                if exc.status in (422, 400, 401, 403):
+                    raise RuntimeError(
+                        "Venice rejected the job: " + exc.describe()) from None
+                strikes += 1                    # 404/5xx can be transient
+                if strikes >= 4:
+                    raise RuntimeError(
+                        f"Venice stopped answering for job {queue_id}: "
+                        + exc.describe()) from None
+                time.sleep(poll)
+                continue
+            except Exception as exc:            # network blip
+                strikes += 1
+                if strikes >= 4:
+                    raise RuntimeError(
+                        f"Lost contact with Venice for job {queue_id}: {exc}")
+                time.sleep(poll)
+                continue
+
+            ctype = str((headers.get("Content-Type") if headers else "") or "").lower()
+            looks_binary = (ctype.startswith("video/")
+                            or "octet-stream" in ctype
+                            or b"ftyp" in raw[:32])
+            status = None
+            if not looks_binary:
+                try:
+                    status = json.loads(raw)
+                except Exception:
+                    looks_binary = len(raw) > 4096   # not JSON, and sizeable
+
+            if looks_binary:
+                landing = pathlib.Path(landing)
+                landing.write_bytes(raw)
+                net.note("venice returned the video",
+                         f"{len(raw)} bytes, content-type {ctype or 'unknown'}")
+                return "file://" + str(landing)
+
+            state = str((status or {}).get("status") or "").upper()
+            if state != last_state:
+                net.note("venice status", status)
+                last_state = state
+
+            if state == "COMPLETED":
+                url = download_url or self._find_url(status)
+                if url:
+                    return url
+                done_without_file += 1          # the file follows next call
+                if done_without_file >= 5:
+                    raise RuntimeError(
+                        "Venice reports COMPLETED but returned no video: "
+                        + str(status)[:300])
+                time.sleep(2)
+                continue
+            if state in ("FAILED", "ERROR", "CANCELLED", "REJECTED"):
+                raise RuntimeError(f"Venice reports {state}: {str(status)[:300]}")
+
             waited = time.time() - started
             if waited - last_told >= 30:
                 last_told = waited
+                typical = (status or {}).get("average_execution_time")
+                eta = ""
+                if isinstance(typical, (int, float)) and typical > 0:
+                    t = typical / 1000.0
+                    eta = f", typically {int(t // 60)}m{int(t % 60):02d}s"
                 say(f"generating — {int(waited // 60)}m{int(waited % 60):02d}s "
-                    f"elapsed (gives up at 30m)")
-
-            payload = json.dumps({"queue_id": queue_id, "model": model}).encode()
-            raw_body = _req(f"{self.API}/video/retrieve", payload,
-                            self._headers(key))
-
-            # Retrieve returns the MP4 itself once ready, otherwise JSON status.
-            if raw_body[:4] == b"\x00\x00\x00\x18" or b"ftyp" in raw_body[:16]:
-                return ("bytes:" + queue_id, (key, raw_body))
-
-            try:
-                status = json.loads(raw_body)
-            except Exception:
-                return ("bytes:" + queue_id, (key, raw_body))
-
-            state = str(status.get("status") or status.get("state") or "").lower()
-            if status.get("download_url"):
-                return status["download_url"], key
-            if state in ("failed", "error", "cancelled"):
-                raise RuntimeError(status.get("error") or state)
-            time.sleep(8)
+                    f"elapsed{eta}")
+            time.sleep(poll)
 
         raise RuntimeError(
-            f"Venice did not finish within 30 minutes (queue_id {queue_id}). "
-            "The job may still complete on their side.")
+            f"Venice did not finish within {limit // 60} minutes "
+            f"(queue_id {queue_id}). The job may still complete on their side.")
+
+    @staticmethod
+    def _find_url(obj):
+        """First http(s) URL anywhere in a reply, preferring *url keys."""
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if "url" in str(k).lower() and isinstance(v, str) \
+                        and v.startswith("http"):
+                    return v
+            for v in obj.values():
+                found = Venice._find_url(v)
+                if found:
+                    return found
+        elif isinstance(obj, list):
+            for v in obj:
+                found = Venice._find_url(v)
+                if found:
+                    return found
+        return None
 
     def download(self, key, uri, dest):
         dest = pathlib.Path(dest)
-        if isinstance(key, tuple):            # bytes came back with the job
-            _, payload = key
-            dest.write_bytes(payload)
+        if uri.startswith("file://"):          # retrieve handed us the file
+            src = pathlib.Path(uri[len("file://"):])
+            if src != dest:
+                dest.write_bytes(src.read_bytes())
             return dest
-        dest.write_bytes(_req(uri))
+        try:                                   # pre-signed: no auth expected
+            body, _ = net.request(uri, timeout=600)
+        except net.HTTPError as exc:
+            if exc.status not in (401, 403):
+                raise RuntimeError("Download failed: " + exc.describe()) from None
+            body, _ = net.request(uri, headers=self._headers(key), timeout=600)
+        dest.write_bytes(body)
         return dest
 
 

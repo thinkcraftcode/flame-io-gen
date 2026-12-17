@@ -85,16 +85,44 @@ def _run_job(src, job, opts, cfg):
                                opts["resolution"], say, **kw)
 
         say("downloading")
-        out = prov.download(dl_key, uri, job / "result.mp4")
+        out = pathlib.Path(prov.download(dl_key, uri, job / "result.mp4"))
 
-        compat.import_to_batch(str(out), f"{opts['service']}_{opts['model']}")
-        say("done — new clip in Batch")
+        # Judge the result leniently. playable() exists to catch the empty
+        # stubs Flame leaves after a failed export; a service's file may be a
+        # perfectly good video in a container that check does not know. Only
+        # something that cannot be a video stops the job here.
+        size = out.stat().st_size if out.exists() else 0
+        if size < 4096:
+            head = out.read_bytes()[:200] if out.exists() else b""
+            raise RuntimeError(
+                f"the service returned {size} bytes, which is not a video: "
+                f"{head.decode('utf-8', 'replace')}")
+        ok, why = compat.playable(str(out))
+        say(f"received {size / 1e6:.1f} MB"
+            + ("" if ok else f" (unrecognised header: {why}) — importing anyway"))
+
+        def _imported(ok, message):
+            trail.append(("imported: " if ok else "NOT imported: ") + message)
+            try:
+                (job / "job.log").write_text(
+                    f"build: {compat.BUILD}\nresult: {out}\n\n"
+                    + "\n".join(trail) + "\n")
+            except Exception:
+                pass
+
+        say("importing into Batch")
+        compat.import_to_batch(str(out), f"{opts['service']}_{opts['model']}",
+                               on_done=_imported)
     except Exception as exc:
         say(f"failed: {exc}")
         print(traceback.format_exc())
+        limits = getattr(prov, "_constraints", {}).get(opts.get("model"))
         report = (f"stage: {stage['name']}\n"
                   f"build: {compat.BUILD}\n"
-                  f"ffmpeg: {transcode.available()[1]}\n\n"
+                  f"model: {opts.get('model')}\n"
+                  f"model constraints: {limits}\n"
+                  f"clip: {opts.get('w')}x{opts.get('h')}, "
+                  f"{opts.get('seconds')}s, output {opts.get('resolution')}\n\n"
                   "progress:\n" + "\n".join(f"  {t}" for t in trail)
                   + "\n\n" + traceback.format_exc())
         for label, mod in (("client", "client"), ("net", "net")):

@@ -95,6 +95,27 @@ re-encodes the result with ffmpeg before anything is uploaded. ProRes has no
 frame-rate table, so Flame can always write it; ffmpeg turns 26 MB of it into
 under 1 MB of H.264 at the requested output height.
 
+## Venice, as specified
+
+From docs.venice.ai, and confirmed by real replies:
+
+- `POST /video/queue` — `duration` is a **string** from an enum (`"1s"`…`"45s"`,
+  `"60s"`, plus wildcards). For a model that takes an input video it must be
+  that video's length, e.g. `"2s"`; the wildcards are refused even when the
+  model's own `durations` list says `["Auto"]`. `aspect_ratio` and
+  `resolution` are each refused by models that lack them. A 400 costs nothing,
+  so the request is corrected from the reply and resent.
+- `POST /video/retrieve` — HTTP 200 JSON `{status, average_execution_time,
+  execution_duration}` while working; HTTP 200 `video/mp4`, the file itself,
+  when done. If the queue reply carried a `download_url`, that is fetched
+  once status is `COMPLETED` instead. 422 is a rejection, 503 is "busy".
+- Validation replies can carry several messages for one field. Keep them all.
+
+`tests/fake_venice.py` is a local server that behaves this way and answers
+bad requests with bodies copied from real failures. `tests/test_job_e2e.py`
+runs the whole job against it with a fake Flame, including Batches whose
+reels are renamed, missing, or refusing imports.
+
 ## TLS
 
 Flame's bundled Python does not read the macOS keychain, so https fails with

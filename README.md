@@ -157,7 +157,9 @@ and `download`. The dialog, limits panel and Batch import pick it up.
 ## Tests
 
 ```bash
-python3 tests/test_offline.py                           # no dependencies
+python3 tests/test_offline.py      # logic, presets, threading rules
+python3 tests/test_venice_e2e.py   # the Venice API path, against a local server
+python3 tests/test_job_e2e.py      # the whole job, with a fake Flame
 
 pip install PySide6-Essentials
 QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py  # builds the real UI

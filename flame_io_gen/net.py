@@ -156,24 +156,46 @@ class HTTPError(RuntimeError):
             return {}
 
     def field_problems(self) -> dict:
-        """{field: message} from the service's own validation errors."""
+        """{field: [messages]} from the service's own validation errors.
+
+        Every message is kept. Venice reports two problems for one field
+        ("must be a positive number", "must not exceed 300 seconds"); keeping
+        only the last one hid the message that explained the failure.
+        """
         out: dict = {}
-        for issue in self.payload().get("issues", []) or []:
-            if not isinstance(issue, dict):
-                continue
-            path = issue.get("path") or []
-            name = ".".join(str(x) for x in path) if path else ""
-            if name:
-                out[name] = str(issue.get("message", ""))
-        details = self.payload().get("details", {})
+
+        def add(name, message):
+            if not name or not message:
+                return
+            bucket = out.setdefault(str(name), [])
+            if message not in bucket:
+                bucket.append(str(message))
+
+        data = self.payload()
+        for issue in data.get("issues", []) or []:
+            if isinstance(issue, dict):
+                path = issue.get("path") or []
+                add(".".join(str(x) for x in path), issue.get("message", ""))
+        details = data.get("details", {})
         if isinstance(details, dict):
             for name, info in details.items():
-                if name.startswith("_") or name in out:
+                if name.startswith("_") or not isinstance(info, dict):
                     continue
-                errs = (info or {}).get("_errors") if isinstance(info, dict) else None
-                if errs:
-                    out[name] = str(errs[0])
+                for message in info.get("_errors") or []:
+                    add(name, message)
         return out
+
+    def describe(self) -> str:
+        """One readable line per field, or the service's own message."""
+        problems = self.field_problems()
+        if problems:
+            return f"HTTP {self.status}: " + "; ".join(
+                f"{field}: {' / '.join(msgs)}" for field, msgs in problems.items())
+        data = self.payload()
+        policy = data.get("provider_content_policy")
+        if isinstance(policy, dict) and policy.get("message"):
+            return f"HTTP {self.status}: {policy['message']}"
+        return f"HTTP {self.status}: {self.message}"
 
 
 # Every exchange is recorded so a failure can be written to the job log. An
@@ -213,15 +235,22 @@ def _summarise(data):
     return parsed
 
 
-def request(url, data=None, headers=None, method=None, timeout=300):
-    """urlopen with a working CA bundle. Returns (body_bytes, headers)."""
+def request(url, data=None, headers=None, method=None, timeout=300,
+            record=True):
+    """urlopen with a working CA bundle. Returns (body_bytes, headers).
+
+    record=False skips logging a *successful* exchange — used while polling,
+    where hundreds of identical replies would push the request that matters
+    out of the log. Failures are always recorded.
+    """
     req = urllib.request.Request(url, data=data, headers=headers or {},
                                  method=method)
     sent = _summarise(data)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=context()) as r:
             body = r.read()
-            _record(url, sent, True, body[:2000].decode("utf-8", "replace"))
+            if record:
+                _record(url, sent, True, body[:2000].decode("utf-8", "replace"))
             return body, r.headers
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
@@ -235,6 +264,12 @@ def request(url, data=None, headers=None, method=None, timeout=300):
     except Exception as exc:
         _record(url, sent, False, f"{type(exc).__name__}: {exc}")
         raise
+
+
+def note(label: str, detail) -> None:
+    """Put a milestone in the exchange log (e.g. each new polling state)."""
+    _record(label, None, True, detail if isinstance(detail, str)
+            else json.dumps(detail, default=str))
 
 
 def explain(exc: Exception) -> str:
