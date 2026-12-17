@@ -85,12 +85,48 @@ def on_main_thread(fn) -> None:
 
 
 # --- export --------------------------------------------------------------
-# Preset layout has moved between releases, so we search rather than hardcode.
-_PRESET_HINTS = ("h.264", "h264")
+# Preset layout moves between releases, so we search rather than hardcode, and
+# we rank what we find. Flame's preset folder is full of broadcast-delivery
+# presets — interlaced, resolution-locked, low bitrate — and the first match
+# alphabetically is usually the worst possible thing to feed a vision model.
+_INTERLACED = ("1080i", "720i", "576i", "480i", "interlac")
+_LOCKED_RES = ("1080", "720", "576", "480", "2048", "3840", "4096", "2160")
 
 
-def find_movie_preset() -> str | None:
-    """Absolute path to an H.264 QuickTime export preset, or None."""
+def _score_preset(path: str) -> int:
+    """Higher is better. What a generative model wants is progressive, source
+    resolution and a high bitrate; what it must not get is interlaced."""
+    name = os.path.basename(path).lower()
+    if not any(h in name for h in ("h.264", "h264")):
+        return -1000
+
+    score = 0
+    if any(i in name for i in _INTERLACED):
+        score -= 500                      # fields would survive into the upload
+    if "source" in name or "same as source" in name:
+        score += 300                      # no forced resize
+    elif any(r in name for r in _LOCKED_RES):
+        score -= 100                      # locked to a delivery raster
+
+    if "p" in name.replace("mbits", ""):  # progressive marker, weak signal
+        score += 10
+
+    digits, mbits = "", 0                 # highest bitrate wins ties
+    for ch in name:
+        if ch.isdigit():
+            digits += ch
+        else:
+            if digits and ch == "m":
+                mbits = max(mbits, int(digits))
+            digits = ""
+    score += min(mbits, 200)
+
+    if "proxy" in name or "thumbnail" in name:
+        score -= 300
+    return score
+
+
+def _preset_roots() -> list[str]:
     roots: list[str] = []
     exporter = getattr(flame, "PyExporter", None)
     if exporter is not None:
@@ -111,20 +147,46 @@ def find_movie_preset() -> str | None:
                     roots.append(base(getattr(vis, v)))
                 except Exception:
                     continue
-    roots += ["/opt/Autodesk/shared/export/presets",
-              "/opt/Autodesk/presets"]
+    roots += ["/opt/Autodesk/shared/export/presets", "/opt/Autodesk/presets"]
+    return roots
 
-    seen: set[str] = set()
-    for root in roots:
-        if not root or root in seen or not os.path.isdir(root):
+
+def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
+    """All H.264 presets found, best first."""
+    found: dict[str, int] = {}
+    seen_roots: set[str] = set()
+    for root in _preset_roots():
+        if not root or root in seen_roots or not os.path.isdir(root):
             continue
-        seen.add(root)
-        for path in sorted(glob.glob(os.path.join(root, "**", "*.xml"),
-                                     recursive=True)):
-            name = os.path.basename(path).lower()
-            if any(h in name for h in _PRESET_HINTS):
-                return path
-    return None
+        seen_roots.add(root)
+        for path in glob.glob(os.path.join(root, "**", "*.xml"), recursive=True):
+            score = _score_preset(path)
+            if score > -1000:
+                found[path] = score
+    ranked = sorted(found.items(), key=lambda kv: (-kv[1], kv[0]))
+    out = [(sc, pa) for pa, sc in ranked]
+    return out[:limit] if limit else out
+
+
+def find_movie_preset() -> str | None:
+    """Best H.264 preset available, or an override from the config file."""
+    try:
+        from . import config
+    except ImportError:
+        try:
+            import config
+        except ImportError:
+            config = None
+    if config is not None:
+        try:
+            override = config.load().get("export_preset", "")
+            if override and os.path.isfile(override):
+                return override
+        except Exception:
+            pass
+
+    ranked = rank_presets(1)
+    return ranked[0][1] if ranked else None
 
 
 def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
@@ -241,6 +303,13 @@ def probe(clip=None) -> str:
 
     preset = find_movie_preset()
     lines.append(f"H.264 preset       : {preset or 'NOT FOUND'}")
+    ranked = rank_presets(6)
+    if ranked:
+        lines.append("  candidates (best first, score in brackets):")
+        for score, path in ranked:
+            lines.append(f"   [{score:>4}] {os.path.basename(path)}")
+        lines.append('  pin one with "export_preset" in '
+                     '~/.config/flame-io-gen/config.json')
 
     try:
         from PySide6 import __version__ as pv

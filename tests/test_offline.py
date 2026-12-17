@@ -88,6 +88,28 @@ report = compat.probe(_FakeClip())
 check("probe mentions the preset", "H.264 preset" in report)
 check("probe reports the clip", "selected clip type" in report)
 
+print("\npreset ranking — interlaced must never win")
+sc = compat._score_preset
+cases = [
+    ("QuickTime (H.264 1080i 10Mbits).xml",        "interlaced"),
+    ("QuickTime (H.264 Source Resolution 50Mbits).xml", "source res"),
+    ("QuickTime (H.264 1080p 50Mbits).xml",        "locked 1080p"),
+    ("QuickTime (H.264 Proxy 2Mbits).xml",         "proxy"),
+    ("QuickTime (ProRes 422).xml",                 "not h264"),
+]
+scores = {label: sc("/p/" + name) for name, label in cases}
+check("non-h264 rejected", scores["not h264"] == -1000)
+check("source res beats locked 1080p",
+      scores["source res"] > scores["locked 1080p"],
+      f"{scores['source res']} vs {scores['locked 1080p']}")
+check("locked progressive beats interlaced",
+      scores["locked 1080p"] > scores["interlaced"],
+      f"{scores['locked 1080p']} vs {scores['interlaced']}")
+check("the 1080i preset Flame offered first is not the winner",
+      scores["interlaced"] == min(v for v in scores.values() if v > -1000),
+      str(scores))
+check("proxy ranks low", scores["proxy"] < scores["source res"])
+
 print("\nhook registration — the thing that was silently failing")
 import importlib, subprocess                                  # noqa: E402
 
