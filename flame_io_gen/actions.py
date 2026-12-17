@@ -97,11 +97,25 @@ def _launch(selection):
     # Flame's exporter drives a progress dialog; running it on a worker thread
     # aborts the application. It is quick, so the brief block is the price of
     # not losing the artist's session.
-    job = pathlib.Path(cfg["work_dir"]) / time.strftime("%Y%m%d_%H%M%S")
-    job.mkdir(parents=True, exist_ok=True)
+    try:
+        job = config.job_dir(cfg, time.strftime("%Y%m%d_%H%M%S"))
+    except Exception as exc:
+        compat.notify(f"Flame: cannot write to the output folder: {exc}",
+                      "error", 15)
+        _dialog().show_report(
+            f"Output folder is not writable\n\n{cfg.get('work_dir')}\n\n"
+            f"{exc}\n\nChange it in Settings...")
+        return
+
     compat.notify("Flame: exporting")
     try:
-        src = compat.export_clip(clip, str(job))
+        def _remember(combo):
+            if cfg.get("export_combo") != combo:
+                cfg["export_combo"] = combo
+                config.save(cfg)
+        src = compat.export_clip(clip, str(job),
+                                 remembered=cfg.get("export_combo") or None,
+                                 on_success=_remember)
     except Exception as exc:
         compat.notify(f"Flame: export failed: {exc}", "error", 12)
         (job / "error.log").write_text("stage: Flame export\n"
@@ -141,11 +155,13 @@ def _test_export(selection):
     """Export the selection and stop. No upload, no key, no service — so a
     Flame-side failure can never be mistaken for an API one again."""
     clip = selection[0]
-    job = pathlib.Path(config.load()["work_dir"]) / ("export_test_" +
-                                                     time.strftime("%H%M%S"))
-    job.mkdir(parents=True, exist_ok=True)
+    cfg = config.load()
+    job = config.job_dir(cfg, "export_test_" + time.strftime("%H%M%S"))
     try:
-        path = compat.export_clip(clip, str(job))
+        combo = {}
+        path = compat.export_clip(clip, str(job),
+                                  remembered=cfg.get("export_combo") or None,
+                                  on_success=lambda c: combo.update(used=c))
         size = pathlib.Path(path).stat().st_size / 1e6
         try:
             flags = compat._configure_exporter(flame.PyExporter())
@@ -155,7 +171,12 @@ def _test_export(selection):
                f"source: {type(clip).__name__}\n"
                f"preset: {compat.find_movie_preset()}\n"
                f"flags : {', '.join(flags) or 'none applied'}\n"
+               f"combo : {combo.get('used', '?')}\n"
+               f"folder: {job}\n"
                f"wrote : {path}\n        {size:.1f} MB")
+        if combo.get("used") and cfg.get("export_combo") != combo["used"]:
+            cfg["export_combo"] = combo["used"]
+            config.save(cfg)       # one export call next time, one less modal
     except Exception as exc:
         msg = (f"Export FAILED\n\nbuild : {compat.BUILD}\n"
                f"source: {type(clip).__name__}\n\n{exc}")

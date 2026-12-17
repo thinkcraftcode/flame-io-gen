@@ -104,11 +104,26 @@ class _Node:                      # what a Batch selection looks like
         self.name = "node"
         self.clip = types.SimpleNamespace(name="inner")   # the PyClip inside
 cands = compat.exportable_sources(_Node())
-check("node itself is tried first", isinstance(cands[0], _Node))
-check("its .clip is tried too", any(getattr(c, "name", "") == "inner"
-                                    for c in cands), str(len(cands)))
+check("node itself is tried first",
+      cands[0][0] == "self" and isinstance(cands[0][1], _Node))
+check("its .clip is tried too",
+      any(label == "clip" and getattr(obj, "name", "") == "inner"
+          for label, obj in cands), str(cands))
+check("every candidate is labelled for the cache",
+      all(isinstance(l, str) and l for l, _ in cands))
 check("plain clip yields just itself",
       len(compat.exportable_sources(types.SimpleNamespace(name="c"))) == 1)
+
+print("\nexport output folder")
+import tempfile as _tf
+with _tf.TemporaryDirectory() as _td:
+    j = config.job_dir({"work_dir": _td}, "job1")
+    check("job folder is created", j.is_dir())
+    check("writability is proven before Flame sees it", not (j / ".writable").exists())
+check("default output lives under Documents",
+      "Documents" in config.DEFAULTS["work_dir"], config.DEFAULTS["work_dir"])
+check("the old home-directory path is migrated",
+      config.load()["work_dir"] not in config._OLD_WORK_DIRS)
 
 print("\npreset ranking — interlaced must never win")
 sc = compat._score_preset

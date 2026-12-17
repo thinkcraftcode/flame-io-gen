@@ -213,6 +213,17 @@ So the split is:
 through `schedule_idle_event`. The test suite asserts the split statically,
 so it cannot quietly regress.
 
+## Where output goes
+
+`~/Documents/flame-io-gen/<timestamp>/` — the exported plate, the result, and
+`error.log` if anything failed. Change it in **Settings...**; anyone still on
+the old home-directory path is moved automatically.
+
+The folder is created and proven writable from Python before Flame is pointed
+at it, so a permissions problem surfaces as a message rather than Flame's own
+modal "Directory Creation Failed" dialog, which blocks the export until
+someone clicks it.
+
 ## When a job fails
 
 `~/flame-io-gen-jobs/<timestamp>/error.log` holds the traceback **and every

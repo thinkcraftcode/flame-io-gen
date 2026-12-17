@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, threading, traceback
 
-BUILD = "2164169 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "7d295fe (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -226,29 +226,29 @@ def find_movie_preset() -> str | None:
 def exportable_sources(clip) -> list:
     """PyExporter wants a PyClip. A Batch selection is a PyClipNode and a
     timeline selection a PySegment, neither of which it accepts, so unwrap to
-    whatever PyClip they carry. Returns candidates, best first."""
+    whatever PyClip they carry. Returns (label, object) pairs, best first."""
     import inspect
-    out = [clip]
+    out = [("self", clip)]
     for attr in ("clip", "media", "sequence"):
         val = getattr(clip, attr, None)
         # skip only bound methods and functions; a Flame object is neither,
         # and a blanket callable() check would drop legitimate wrappers
         if val is None or inspect.isroutine(val):
             continue
-        out.append(val)
+        out.append((attr, val))
     for attr in ("clips", "sequences"):
         val = getattr(clip, attr, None)
         try:
             if val and not isinstance(val, str) and len(val):
-                out.append(val[0])
+                out.append((f"{attr}[0]", val[0]))
         except Exception:
             continue
 
     seen, uniq = set(), []
-    for c in out:
+    for label, c in out:
         if id(c) not in seen:
             seen.add(id(c))
-            uniq.append(c)
+            uniq.append((label, c))
     return uniq
 
 
@@ -285,7 +285,8 @@ def exporter_attributes() -> list[str]:
         return []
 
 
-def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
+def export_clip(clip, out_dir: str, preset: str | None = None,
+                remembered: str | None = None, on_success=None) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
 
     MUST run on Flame's main thread. The exporter raises a progress dialog,
@@ -312,24 +313,37 @@ def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
     os.makedirs(out_dir, exist_ok=True)
     if not os.path.isdir(out_dir):
         raise RuntimeError(f"Could not create the export folder: {out_dir}")
+
+    wraps = {"single": lambda c: c, "list": lambda c: [c]}
+    combos = [(src_label, src, w_label)
+              for src_label, src in exportable_sources(clip)
+              for w_label in ("single", "list")]
+
+    # A combination that worked before goes first, and on success we stop.
+    # Each failed attempt can raise its own modal in Flame, so the fewer
+    # attempts the better once the right one is known.
+    if remembered:
+        combos.sort(key=lambda c: f"{c[0]}|{c[2]}" != remembered)
+
     attempts: list[str] = []
-
-    for source in exportable_sources(clip):
+    for src_label, source, w_label in combos:
         kind = type(source).__name__
-        for wrap, label in ((lambda c: c, "single"), (lambda c: [c], "list")):
-            exporter = flame.PyExporter()
-            _configure_exporter(exporter)
-            try:
-                exporter.export(wrap(source), preset, out_dir)
-            except Exception as exc:
-                attempts.append(f"  {kind} as {label}: {exc}")
-                continue
+        exporter = flame.PyExporter()
+        _configure_exporter(exporter)
+        try:
+            exporter.export(wraps[w_label](source), preset, out_dir)
+        except Exception as exc:
+            attempts.append(f"  {src_label} ({kind}) as {w_label}: {exc}")
+            continue
 
-            written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
-                       for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
-            if written:
-                return max(written, key=os.path.getmtime)
-            attempts.append(f"  {kind} as {label}: returned, but wrote no movie")
+        written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
+                   for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
+        if written:
+            if on_success:
+                on_success(f"{src_label}|{w_label}")
+            return max(written, key=os.path.getmtime)
+        attempts.append(f"  {src_label} ({kind}) as {w_label}: "
+                        "returned, but wrote no movie")
 
     raise RuntimeError(
         "Flame would not export this selection.\n"

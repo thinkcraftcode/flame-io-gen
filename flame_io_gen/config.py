@@ -1,20 +1,61 @@
 import json, os, pathlib
+
 CFG = pathlib.Path.home() / ".config" / "flame-io-gen" / "config.json"
-DEFAULTS = {"google_api_key": "", "runway_api_key": "", "default_service": "google",
-            "default_model": "gemini-omni-1.2-flash",
-            "ca_bundle": "",       # pin a CA bundle .pem if TLS fails
-            "export_preset": "",   # pin an absolute .xml path to override preset ranking
-            "work_dir": str(pathlib.Path.home() / "flame-io-gen-jobs")}
+
+# Output lives under Documents: a visible, backed-up place the artist already
+# knows, rather than a dotfile-ish folder dropped in their home directory.
+WORK_DIR = pathlib.Path.home() / "Documents" / "flame-io-gen"
+_OLD_WORK_DIRS = {str(pathlib.Path.home() / "flame-io-gen-jobs")}
+
+DEFAULTS = {
+    "google_api_key": "", "runway_api_key": "",
+    "default_service": "google",
+    "default_model": "gemini-omni-1.2-flash",
+    "ca_bundle": "",        # pin a CA bundle .pem if TLS fails
+    "export_preset": "",    # pin an absolute .xml path to override ranking
+    "export_combo": "",     # cached "<source attr>|<single|list>" that worked
+    "work_dir": str(WORK_DIR),
+}
+
 
 def load():
     d = dict(DEFAULTS)
     if CFG.exists():
-        d.update(json.loads(CFG.read_text()))
-    # Company-wide key later: env var overrides the personal file.
-    d["google_api_key"] = os.environ.get("FLAME_IOGEN_GOOGLE_KEY", d.get("google_api_key") or d.get("api_key", ""))
-    d["runway_api_key"] = os.environ.get("FLAME_IOGEN_RUNWAY_KEY", d["runway_api_key"])
+        try:
+            d.update(json.loads(CFG.read_text()))
+        except Exception:
+            pass            # a corrupt config must not stop the plugin loading
+
+    # Move anyone still pointing at the old default, but never touch a path
+    # the artist chose themselves.
+    if d.get("work_dir") in _OLD_WORK_DIRS:
+        d["work_dir"] = str(WORK_DIR)
+
+    # A facility-wide key in the environment overrides the personal file.
+    d["google_api_key"] = os.environ.get(
+        "FLAME_IOGEN_GOOGLE_KEY", d.get("google_api_key") or d.get("api_key", ""))
+    d["runway_api_key"] = os.environ.get(
+        "FLAME_IOGEN_RUNWAY_KEY", d["runway_api_key"])
     return d
+
 
 def save(d):
     CFG.parent.mkdir(parents=True, exist_ok=True)
-    CFG.write_text(json.dumps(d, indent=2)); os.chmod(CFG, 0o600)
+    CFG.write_text(json.dumps(d, indent=2))
+    os.chmod(CFG, 0o600)
+
+
+def job_dir(cfg, name):
+    """Create and return a job folder, verified writable before Flame is
+    pointed at it — Flame's own 'Directory Creation Failed' dialog blocks the
+    whole export behind a modal."""
+    root = pathlib.Path(cfg.get("work_dir") or WORK_DIR).expanduser()
+    job = root / name
+    job.mkdir(parents=True, exist_ok=True)
+    probe = job / ".writable"
+    probe.write_bytes(b"")          # raises here, with a real path, not in Flame
+    try:
+        probe.unlink()
+    except OSError:
+        pass                        # deletion may be restricted; harmless
+    return job

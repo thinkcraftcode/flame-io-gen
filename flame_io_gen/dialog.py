@@ -171,6 +171,10 @@ class SettingsDialog(QtWidgets.QDialog):
         L.addRow("Google key", self.google)
         L.addRow("Runway key", self.runway)
 
+        self.work = QtWidgets.QLineEdit(cfg.get("work_dir", ""))
+        self.work.setPlaceholderText("where exports and results are written")
+        L.addRow("Output folder", self.work)
+
         self.ca = QtWidgets.QLineEdit(cfg.get("ca_bundle", ""))
         self.ca.setPlaceholderText(
             "optional — CA bundle .pem, if TLS fails behind a corporate VPN")
@@ -207,6 +211,10 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cfg["runway_api_key"] = self.runway.text().strip()
         self.cfg["export_preset"] = self.preset.text().strip()
         self.cfg["ca_bundle"] = self.ca.text().strip()
+        work = self.work.text().strip()
+        if work and work != self.cfg.get("work_dir"):
+            self.cfg["work_dir"] = work
+            self.cfg["export_combo"] = ""   # re-probe in the new location
         try:                       # a new bundle must take effect at once
             from . import net
         except ImportError:
