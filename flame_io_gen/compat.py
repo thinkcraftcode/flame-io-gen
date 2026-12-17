@@ -15,7 +15,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, traceback
 
-BUILD = "667d256 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "4bdb24c (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -95,6 +95,11 @@ _INTERLACED = ("1080i", "720i", "576i", "480i", "interlac")
 _LOCKED_RES = ("1080", "720", "576", "480", "2048", "3840", "4096", "2160")
 
 
+def _version_tag() -> str:
+    v = version()
+    return f"{v[0]}.{v[1]}" if v[0] else ""
+
+
 def _score_preset(path: str) -> int:
     """Higher is better. What a generative model wants is progressive, source
     resolution and a high bitrate; what it must not get is interlaced."""
@@ -103,6 +108,16 @@ def _score_preset(path: str) -> int:
         return -1000
 
     score = 0
+
+    # A preset from another Flame version's folder is a real hazard: 2027.2
+    # rejected a 2024.2.1 preset outright with "Wrong input type".
+    tag = _version_tag()
+    if tag:
+        if f"/{tag}" in path or f"/{tag}." in path:
+            score += 1000
+        elif "/presets/20" in path:
+            score -= 800              # clearly another version's folder
+
     if any(i in name for i in _INTERLACED):
         score -= 500                      # fields would survive into the upload
     if "source" in name or "same as source" in name:
@@ -191,22 +206,78 @@ def find_movie_preset() -> str | None:
     return ranked[0][1] if ranked else None
 
 
+def exportable_sources(clip) -> list:
+    """PyExporter wants a PyClip. A Batch selection is a PyClipNode and a
+    timeline selection a PySegment, neither of which it accepts, so unwrap to
+    whatever PyClip they carry. Returns candidates, best first."""
+    import inspect
+    out = [clip]
+    for attr in ("clip", "media", "sequence"):
+        val = getattr(clip, attr, None)
+        # skip only bound methods and functions; a Flame object is neither,
+        # and a blanket callable() check would drop legitimate wrappers
+        if val is None or inspect.isroutine(val):
+            continue
+        out.append(val)
+    for attr in ("clips", "sequences"):
+        val = getattr(clip, attr, None)
+        try:
+            if val and not isinstance(val, str) and len(val):
+                out.append(val[0])
+        except Exception:
+            continue
+
+    seen, uniq = set(), []
+    for c in out:
+        if id(c) not in seen:
+            seen.add(id(c))
+            uniq.append(c)
+    return uniq
+
+
 def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
-    """Export one clip to out_dir as a movie. Returns the written file path."""
+    """Export one clip to out_dir as a movie. Returns the written file path.
+
+    Flame answers "Wrong input type. Check values property for help." for both
+    a source it will not take and a preset from another version's folder, so
+    on failure this reports exactly what it tried.
+    """
     preset = preset or find_movie_preset()
     if not preset:
         raise RuntimeError(
-            "No H.264 export preset found. Run AI > Run Self Test and send the "
-            "report — the preset folder layout differs on this machine.")
-    exporter = flame.PyExporter()
-    exporter.foreground = True
-    exporter.export(clip, preset, out_dir)
+            "No H.264 export preset found. Run AI > Run Self Test and send "
+            "the report — the preset folder layout differs on this machine.")
 
-    written = [p for ext in ("mov", "mp4", "m4v")
-               for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
-    if not written:
-        raise RuntimeError(f"Export produced no movie file in {out_dir}")
-    return max(written, key=os.path.getmtime)
+    os.makedirs(out_dir, exist_ok=True)
+    attempts: list[str] = []
+
+    for source in exportable_sources(clip):
+        kind = type(source).__name__
+        for wrap, label in ((lambda c: c, "single"), (lambda c: [c], "list")):
+            exporter = flame.PyExporter()
+            try:
+                exporter.foreground = True
+            except Exception:
+                pass
+            try:
+                exporter.export(wrap(source), preset, out_dir)
+            except Exception as exc:
+                attempts.append(f"  {kind} as {label}: {exc}")
+                continue
+
+            written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
+                       for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
+            if written:
+                return max(written, key=os.path.getmtime)
+            attempts.append(f"  {kind} as {label}: returned, but wrote no movie")
+
+    raise RuntimeError(
+        "Flame would not export this selection.\n"
+        f"preset: {preset}\n"
+        f"flame : {'.'.join(map(str, version()))}\n"
+        "tried:\n" + "\n".join(attempts) +
+        "\nIf every line says 'Wrong input type', the preset is probably from "
+        "another version's folder — pin a current one via Settings.")
 
 
 # --- clip metadata --------------------------------------------------------

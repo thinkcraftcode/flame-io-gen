@@ -159,6 +159,21 @@ file purges its own package from `sys.modules` on load to prevent that, and
 the self test prints a `build` line so you can always confirm which code is
 running.
 
+## Menu
+
+| Action | What it does |
+|---|---|
+| Edit with AI... | the real thing: export, upload, generate, import |
+| Test Export Only | exports and stops — no key, no network, no service |
+| Run Self Test | prints the build, the resolved API, presets and clip info |
+
+**Test Export Only exists because of a real misdiagnosis.** Flame's exporter
+raised `Wrong input type. Check values property for help.`, the status line
+had already been labelled with the service name, and two rounds went into
+debugging Google's API before the traceback showed the call had never left
+Flame. Status messages are now labelled by stage, and the export path can be
+tested on its own.
+
 ## When a job fails
 
 `~/flame-io-gen-jobs/<timestamp>/error.log` holds the traceback **and every

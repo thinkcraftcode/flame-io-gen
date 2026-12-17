@@ -40,14 +40,18 @@ def _run_job(clip, opts, cfg):
 
     prov = PROVIDERS[opts["service"]]
     key = cfg[prov.key_name]
-    tag = prov.label.split()[0]
-    say = lambda s: compat.notify(f"{tag}: {s}")
+    stage = {"name": "starting"}
+
+    def say(msg, where=None):
+        if where:
+            stage["name"] = where
+        compat.notify(f"{stage['name']}: {msg}")
 
     try:
-        say("exporting")
+        say("exporting from Flame", "Flame")
         src = compat.export_clip(clip, str(job))
 
-        say("uploading")
+        say("uploading", prov.label.split()[0])
         kw = {"w": opts["w"], "h": opts["h"], "out_format": opts.get("out_format")} \
             if opts["service"] == "runway" else {}
         uri, dl_key = prov.run(key, opts["model"], src, opts["prompt"],
@@ -61,7 +65,8 @@ def _run_job(clip, opts, cfg):
     except Exception as exc:
         say(f"failed: {exc}")
         print(traceback.format_exc())
-        report = traceback.format_exc()
+        report = (f"stage: {stage['name']}\n"
+                  f"build: {compat.BUILD}\n\n" + traceback.format_exc())
         try:                       # the exact bytes we sent and got back
             from .client import dump
         except ImportError:
@@ -117,6 +122,28 @@ def _self_test(selection):
         pass                 # the report is already printed and on disk
 
 
+def _test_export(selection):
+    """Export the selection and stop. No upload, no key, no service — so a
+    Flame-side failure can never be mistaken for an API one again."""
+    clip = selection[0]
+    job = pathlib.Path(config.load()["work_dir"]) / ("export_test_" +
+                                                     time.strftime("%H%M%S"))
+    job.mkdir(parents=True, exist_ok=True)
+    try:
+        path = compat.export_clip(clip, str(job))
+        size = pathlib.Path(path).stat().st_size / 1e6
+        msg = (f"Export OK\n\nbuild : {compat.BUILD}\n"
+               f"source: {type(clip).__name__}\n"
+               f"preset: {compat.find_movie_preset()}\n"
+               f"wrote : {path}\n        {size:.1f} MB")
+    except Exception as exc:
+        msg = (f"Export FAILED\n\nbuild : {compat.BUILD}\n"
+               f"source: {type(clip).__name__}\n\n{exc}")
+    print(msg)
+    (job / "export_test.txt").write_text(msg)
+    _dialog().show_report(msg)
+
+
 def _is_clip(selection):
     if len(selection) != 1:
         return False
@@ -156,6 +183,8 @@ def menu():
         "actions": [
             {"name": "Edit with AI...", "isVisible": _is_clip,
              "execute": _guard(_launch)},
+            {"name": "Test Export Only", "isVisible": _is_clip,
+             "execute": _guard(_test_export)},
             {"name": "Run Self Test",   "isVisible": _always,
              "execute": _guard(_self_test)},
         ],

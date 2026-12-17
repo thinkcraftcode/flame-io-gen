@@ -88,6 +88,30 @@ report = compat.probe(_FakeClip())
 check("probe mentions the preset", "H.264 preset" in report)
 check("probe reports the clip", "selected clip type" in report)
 
+print("\nversion-matched presets beat another version's folder")
+import unittest.mock as _mock
+with _mock.patch.object(compat, "version", lambda: (2027, 2, 0)):
+    cur = compat._score_preset("/opt/Autodesk/presets/2027.2/export/presets/"
+                               "flame/movie_file/QuickTime/"
+                               "QuickTime (H.264 720p 8Mbits).xml")
+    old = compat._score_preset("/opt/Autodesk/presets/2024.2.1/export/presets/"
+                               "flame/movie_file/QuickTime/"
+                               "QuickTime (H.264 720p 8Mbits).xml")
+check("2027.2 preset beats the 2024.2.1 one", cur > old, f"{cur} vs {old}")
+check("the stale-version penalty is decisive", cur - old >= 1000, str(cur - old))
+
+print("\nexport source unwrapping")
+class _Node:                      # what a Batch selection looks like
+    def __init__(self):
+        self.name = "node"
+        self.clip = types.SimpleNamespace(name="inner")   # the PyClip inside
+cands = compat.exportable_sources(_Node())
+check("node itself is tried first", isinstance(cands[0], _Node))
+check("its .clip is tried too", any(getattr(c, "name", "") == "inner"
+                                    for c in cands), str(len(cands)))
+check("plain clip yields just itself",
+      len(compat.exportable_sources(types.SimpleNamespace(name="c"))) == 1)
+
 print("\npreset ranking — interlaced must never win")
 sc = compat._score_preset
 cases = [
