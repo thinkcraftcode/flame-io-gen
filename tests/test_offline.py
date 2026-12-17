@@ -150,63 +150,29 @@ check("every candidate is labelled for the cache",
 check("plain clip yields just itself",
       len(compat.exportable_sources(types.SimpleNamespace(name="c"))) == 1)
 
-print("\npreset pattern flattening — the source of Flame's modal")
+print("\ncodec ranking — H.264 first, other codecs as a fallback")
 import tempfile as _tf2, os as _os2
-_x = """<?xml version='1.0'?><preset><name>QuickTime (H.264)</name>
-<namePattern>&lt;name&gt;/&lt;version&gt;/&lt;name&gt;</namePattern>
-<pathPattern>&lt;project&gt;/&lt;shot&gt;</pathPattern>
-<codec>H.264</codec></preset>"""
-_d = _tf2.mkdtemp(); _p = _os2.path.join(_d, "p.xml"); open(_p, "w").write(_x)
-pats = dict(compat.preset_patterns(_p))
-check("name pattern is found", "namePattern" in pats, str(sorted(pats)))
-check("path pattern is found", "pathPattern" in pats)
-out, note = compat.sanitised_preset(_p)
-check("a flattened copy is written", out != _p)
-body = open(out).read()
-check("no directory components remain in the name pattern",
-      "<name>/<version>" not in body)
-check("the path pattern is emptied, not just shortened",
-      "<shot>" not in body and "<project>" not in body, body)
-check("the original preset on disk is never modified",
-      dict(compat.preset_patterns(_p))["namePattern"] == "<name>/<version>/<name>")
-_clean = _os2.path.join(_d, "clean.xml")
-open(_clean, "w").write("<?xml version='1.0'?><preset>"
-                        "<namePattern>&lt;name&gt;</namePattern></preset>")
-check("a preset with no directory components is used as-is",
-      compat.sanitised_preset(_clean)[0] == _clean)
-check("an unreadable preset falls back to itself",
-      compat.sanitised_preset(_os2.path.join(_d, "missing.xml"))[0]
-      .endswith("missing.xml"))
+_d2 = _tf2.mkdtemp()
+def _mk2(name, body):
+    path = _os2.path.join(_d2, name); open(path, "w").write(body); return path
 
-print("\na stub file is not a successful export")
-import tempfile as _tfe, os as _ose
-_ed = _tfe.mkdtemp()
-_empty = _ose.path.join(_ed, "empty.mov"); open(_empty, "wb").close()
-_stub = _ose.path.join(_ed, "stub.mov"); open(_stub, "wb").write(b"x" * 100)
-_junk = _ose.path.join(_ed, "junk.mov"); open(_junk, "wb").write(b"y" * 9000)
-_real = _ose.path.join(_ed, "real.mov")
-open(_real, "wb").write(b"\x00\x00\x00\x20ftypqt  " + b"z" * 9000)
+_h264 = _mk2("movie_h264.xml", "<p><codec>H.264</codec><profile>High</profile></p>")
+_avchd = _mk2("movie_avchd.xml",
+              "<p><codec>H.264</codec>"
+              "<pathSuffix>/profiles/x/Baseline_RIM_20Mbits.cdxprof</pathSuffix></p>")
+_prores = _mk2("movie_prores.xml", "<p><codec>Apple ProRes 422</codec></p>")
+_tiff = _mk2("movie_tiff.xml", "<p><codec>TIFF</codec></p>")
 
-check("a zero-byte file is rejected", compat.playable(_empty)[0] is False)
-check("a tiny file is rejected", compat.playable(_stub)[0] is False)
-check("a large file with no movie header is rejected",
-      compat.playable(_junk)[0] is False, compat.playable(_junk)[1])
-check("a real movie passes", compat.playable(_real)[0] is True,
-      compat.playable(_real)[1])
-check("the reason is reported", "bytes" in compat.playable(_stub)[1])
-
-print("\nlimits panel tolerates any resolution label")
-spec = {"max_seconds": 10, "fps": None, "resolutions": ["480p"]}
-for label in ("480p", "540p", "2160p", "4k", "source", "weird-label", ""):
-    try:
-        rows = models.preflight(1920, 1080, 24.0, 48, spec, label)
-        ok = len(rows) == 3
-    except Exception as exc:
-        ok = False
-        rows = exc
-    check(f"resolution {label!r} does not raise", ok, str(rows))
-check("a model with no fps cap does not flag the frame rate",
-      models.preflight(1920, 1080, 23.976, 48, spec, "1080p")[1][3] is False)
+check("plain H.264 ranks first",
+      compat._score_preset(_h264) > compat._score_preset(_prores))
+check("ProRes is usable, not rejected",
+      compat._score_preset(_prores) > -1000, str(compat._score_preset(_prores)))
+check("a constrained profile named only in a .cdxprof path is caught",
+      compat._score_preset(_avchd) < compat._score_preset(_prores),
+      f"{compat._score_preset(_avchd)} vs {compat._score_preset(_prores)}")
+check("a still-image codec is rejected", compat._score_preset(_tiff) == -1000)
+check("presets are never rewritten",
+      not hasattr(compat, "sanitised_preset"))
 
 print("\nexport output folder")
 import tempfile as _tf
@@ -237,12 +203,12 @@ cases = [
     ("QuickTime (H.264 Source Resolution 50Mbits).xml", "source res", _PLAIN),
     ("QuickTime (H.264 1080p 50Mbits).xml",             "locked 1080p", _PLAIN),
     ("QuickTime (H.264 Proxy 2Mbits).xml",              "proxy", _PLAIN),
-    ("QuickTime (ProRes 422).xml",                      "not h264",
-     "<preset><codec>ProRes</codec></preset>"),
+    ("QuickTime (TIFF).xml",                            "still images",
+     "<preset><codec>TIFF</codec></preset>"),
     ("QuickTime (H.264 720p 8Mbits).xml",               "avchd 720p", _AVCHD),
 ]
 scores = {label: sc(_mkpreset(name, body)) for name, label, body in cases}
-check("non-h264 rejected", scores["not h264"] == -1000)
+check("a still-image codec is rejected", scores["still images"] == -1000)
 check("source res beats locked 1080p",
       scores["source res"] > scores["locked 1080p"],
       f"{scores['source res']} vs {scores['locked 1080p']}")

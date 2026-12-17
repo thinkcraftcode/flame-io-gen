@@ -9,7 +9,7 @@ Everything that touches the network runs on a worker thread so Flame stays
 usable; everything that touches Flame goes back through compat.on_main_thread.
 """
 from __future__ import annotations
-import pathlib, threading, time, traceback
+import os, pathlib, threading, time, traceback
 
 import flame                                   # noqa: F401  (present in Flame)
 try:
@@ -124,13 +124,21 @@ def _launch(selection):
 
     compat.notify("Flame: exporting")
     try:
-        def _remember(combo):
+        def _remember(combo, used_preset):
+            changed = False
             if cfg.get("export_combo") != combo:
-                cfg["export_combo"] = combo
+                cfg["export_combo"] = combo; changed = True
+            # Pin the preset that actually produced a file, so the next job
+            # does not walk the list and raise a modal per failure again.
+            if cfg.get("export_preset") != used_preset:
+                cfg["export_preset"] = used_preset; changed = True
+            if changed:
                 config.save(cfg)
+
         src = compat.export_clip(clip, str(job),
                                  remembered=cfg.get("export_combo") or None,
-                                 on_success=_remember)
+                                 on_success=_remember,
+                                 pinned=bool(cfg.get("export_preset")))
     except Exception as exc:
         compat.notify(f"Flame: export failed: {exc}", "error", 12)
         (job / "error.log").write_text("stage: Flame export\n"
@@ -198,9 +206,9 @@ def _test_export(selection):
     job = config.job_dir(cfg, "export_test_" + time.strftime("%H%M%S"))
     try:
         combo = {}
-        path = compat.export_clip(clip, str(job),
-                                  remembered=cfg.get("export_combo") or None,
-                                  on_success=lambda c: combo.update(used=c))
+        path = compat.export_clip(
+            clip, str(job), remembered=cfg.get("export_combo") or None,
+            on_success=lambda c, pr: combo.update(used=c, preset=pr))
         size = pathlib.Path(path).stat().st_size / 1e6
         try:
             flags = compat._configure_exporter(flame.PyExporter())
@@ -208,14 +216,16 @@ def _test_export(selection):
             flags = []
         msg = (f"Export OK\n\nbuild : {compat.BUILD}\n"
                f"source: {type(clip).__name__}\n"
-               f"preset: {compat.find_movie_preset()}\n"
+               f"preset: {combo.get('preset', compat.find_movie_preset())}\n"
                f"flags : {', '.join(flags) or 'none applied'}\n"
                f"combo : {combo.get('used', '?')}\n"
                f"folder: {job}\n"
                + _preset_report() +
                f"wrote : {path}\n        {size:.1f} MB")
-        if combo.get("used") and cfg.get("export_combo") != combo["used"]:
+        if combo.get("used"):
             cfg["export_combo"] = combo["used"]
+            if combo.get("preset"):
+                cfg["export_preset"] = combo["preset"]
             config.save(cfg)       # one export call next time, one less modal
     except Exception as exc:
         msg = (f"Export FAILED\n\nbuild : {compat.BUILD}\n"
@@ -259,6 +269,32 @@ def _test_connection(_selection):
                   "~/.config/flame-io-gen/config.json (or Settings...)."]
     report = "\n".join(lines)
     print(report)
+    _dialog().show_report(report)
+
+
+def _list_presets(_selection):
+    """Every export preset considered, best first, with the codec and profile
+    each one resolves to. Pin one in Settings if the automatic choice is
+    wrong for this plate's frame rate."""
+    ranked = compat.rank_presets(40)
+    lines = ["Export presets considered", "=" * 58,
+             f"build  : {compat.BUILD}",
+             f"flame  : {'.'.join(map(str, compat.version()))}",
+             f"pinned : {config.load().get('export_preset') or '(none)'}", ""]
+    if not ranked:
+        lines.append("None found under the preset roots.")
+    for score, path in ranked:
+        lines.append(f"[{score:>5}] {os.path.basename(path)}")
+        lines.append(f"         {compat.preset_codec(path)}")
+        lines.append(f"         {path}")
+    report = "\n".join(lines)
+    print(report)
+    try:
+        out = pathlib.Path(config.load()["work_dir"]) / "export_presets.txt"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(report)
+    except Exception:
+        pass
     _dialog().show_report(report)
 
 

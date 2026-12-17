@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "a21aabe (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "a61f7d3 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -127,29 +127,39 @@ def _preset_text(path: str) -> str:
         return ""
 
 
+# Flame stores the real encoder profile in a .cdxprof the preset only points
+# at, so the preset XML can contain no hint of AVCHD while using it. These
+# profile names are the ones that carry a fixed frame-rate/resolution table.
+_CONSTRAINED_PROFILES = ("avchd", "baseline_rim", "blu-ray", "bluray",
+                         "xdcam", "avc-intra", "avcintra", "dvcpro")
+
+
 def _score_preset(path: str) -> int:
     """Higher is better. What a generative model wants is progressive, source
     resolution and a high bitrate; what it must not get is interlaced, and
-    what it must not be is an AVCHD profile."""
+    what it must not be is a constrained delivery profile."""
     name = os.path.basename(path).lower()
     body = _preset_text(path)
     haystack = name + " " + body
 
-    # Judge the codec by the preset's contents, not its filename: Flame's
-    # presets do not reliably name the codec in the file name.
-    if not any(h in haystack for h in ("h.264", "h264")):
+    # H.264 is preferred because every service accepts it, but it is not
+    # required: when every H.264 profile on the box refuses the plate's frame
+    # rate, a ProRes or DNxHD MOV still gets the job done.
+    is_h264 = any(h in haystack for h in ("h.264", "h264"))
+    other_codec = any(c in haystack for c in
+                      ("prores", "dnxhd", "dnxhr", "h.265", "hevc", "mpeg-4",
+                       "mpeg4", "photo-jpeg", "photojpeg", "motion jpeg"))
+    if not is_h264 and not other_codec:
         return -1000
 
-    score = 0
+    score = 0 if is_h264 else -250     # usable, but try H.264 first
 
     # AVCHD is a delivery profile with a fixed table of allowed frame rate and
     # resolution pairs. It rejects 24.000p at 1280x720 outright, which is a
     # perfectly ordinary plate, with "Unsupported combination of frame rate
     # and resolution for selected codec and profile".
-    if "avchd" in haystack:
+    if any(pfx in haystack for pfx in _CONSTRAINED_PROFILES):
         score -= 700
-    if "blu-ray" in haystack or "bluray" in haystack or "xdcam" in haystack:
-        score -= 400                  # same class of constrained profile
     if "high" in body and "profile" in body:
         score += 50                   # unconstrained H.264 High
 
@@ -317,36 +327,43 @@ def exporter_attributes() -> list[str]:
         return []
 
 
-# --- preset introspection and repair --------------------------------------
-# Flame expands a name pattern from inside the preset XML. When that pattern
-# contains directory components, Flame tries to create them under the export
-# folder and, when it cannot, raises a modal "Directory Creation Failed" that
-# blocks the export until someone clicks it — fatal for an unattended job.
-# So: read the pattern, and if it builds directories, use a flattened copy.
+# --- preset introspection -------------------------------------------------
+# Presets are read, never rewritten. An earlier version flattened anything
+# whose tag looked path-like, which emptied rootPath and pathSuffix — the
+# preset's pointer to its own codec profile (.cdxprof) — and produced a
+# zero-byte export. Read only.
 _PATTERN_HINTS = ("namepattern", "pathpattern", "destination", "nameprefix",
-                  "pattern", "path", "filename", "name")
-_SANITISED_DIR = pathlib.Path.home() / ".config" / "flame-io-gen" / "presets"
+                  "filename")
 
 
 def preset_codec(path: str) -> str:
-    """Codec and profile as the preset states them, for the export test."""
+    """Codec and profile as the preset states them, including the profile it
+    only points at by filename. Used by the preset listing."""
     body = _preset_text(path)
     if not body:
         return "unreadable"
     bits = []
-    for token in ("h.264", "h264", "prores", "dnxhd"):
+    for token in ("h.264", "h264", "h.265", "hevc", "prores", "dnxhr",
+                  "dnxhd", "mpeg-4", "photo-jpeg"):
         if token in body:
-            bits.append(token.upper()); break
-    for profile in ("avchd", "blu-ray", "bluray", "xdcam", "high", "main",
-                    "baseline"):
+            bits.append(token.upper())
+            break
+    for profile in _CONSTRAINED_PROFILES + ("high", "main", "baseline"):
         if profile in body:
             bits.append(profile.upper())
-    return " / ".join(bits) or "unknown"
+    # The real encoder profile usually lives in a .cdxprof the preset names.
+    for marker in (".cdxprof",):
+        at = body.find(marker)
+        if at > 0:
+            start = body.rfind("/", 0, at) + 1
+            bits.append(body[start:at + len(marker)])
+            break
+    return " / ".join(dict.fromkeys(bits)) or "unknown"
 
 
 def preset_patterns(path: str) -> list[tuple[str, str]]:
-    """(tag, text) for every element in the preset that looks like a name or
-    path pattern. Used by the export test; nothing depends on the exact tags."""
+    """(tag, text) for elements that look like output naming, for the export
+    test. Informational only."""
     import xml.etree.ElementTree as ET
     out = []
     try:
@@ -360,42 +377,6 @@ def preset_patterns(path: str) -> list[tuple[str, str]]:
         if any(h in el.tag.lower() for h in _PATTERN_HINTS):
             out.append((el.tag, text))
     return out
-
-
-def sanitised_preset(path: str) -> tuple[str, str]:
-    """(preset_to_use, note). Returns a flattened copy when the original's
-    name pattern would make Flame create directories, else the original."""
-    import xml.etree.ElementTree as ET
-    try:
-        tree = ET.parse(path)
-    except Exception as exc:
-        return path, f"unparsed ({exc})"
-
-    changed = []
-    for el in tree.getroot().iter():
-        text = (el.text or "").strip()
-        if not text or "/" not in text:
-            continue
-        if not any(h in el.tag.lower() for h in _PATTERN_HINTS):
-            continue
-        tag = el.tag.lower()
-        if any(h in tag for h in ("path", "destination", "dir", "folder")):
-            flat = ""              # a directory pattern: no subfolders at all
-        else:
-            flat = text.rsplit("/", 1)[-1].strip() or "<name>"
-        el.text = flat
-        changed.append(f"{el.tag}: {text!r} -> {flat!r}")
-
-    if not changed:
-        return path, "no directory components in the pattern"
-
-    try:
-        _SANITISED_DIR.mkdir(parents=True, exist_ok=True)
-        dest = _SANITISED_DIR / os.path.basename(path)
-        tree.write(str(dest), encoding="utf-8", xml_declaration=True)
-        return str(dest), "flattened " + "; ".join(changed)
-    except Exception as exc:
-        return path, f"could not write a flattened copy ({exc})"
 
 
 _MOVIE_EXTS = ("mov", "mp4", "m4v", "MOV", "MP4", "M4V")
@@ -432,7 +413,8 @@ def playable(path: str) -> tuple[bool, str]:
 
 
 def export_clip(clip, out_dir: str, preset: str | None = None,
-                remembered: str | None = None, on_success=None) -> str:
+                remembered: str | None = None, on_success=None,
+                pinned: bool = False) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
 
     MUST run on Flame's main thread. The exporter raises a progress dialog,
@@ -460,8 +442,15 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
     if not os.path.isdir(out_dir):
         raise RuntimeError(f"Could not create the export folder: {out_dir}")
 
-    flat, note = sanitised_preset(preset)
-    presets = [flat] if flat == preset else [flat, preset]
+    # Try the ranked presets in order. A box can carry several H.264 presets
+    # whose real encoder profile differs, and only some accept a given frame
+    # rate — a 24.000p plate is refused by every AVCHD profile at any
+    # resolution. Stopping at the first preset would strand the job.
+    presets = [preset]
+    if not pinned:
+        for _, candidate in rank_presets(8):
+            if candidate not in presets:
+                presets.append(candidate)
 
     wraps = {"single": lambda c: c, "list": lambda c: [c]}
     combos = [(src_label, src, w_label)
@@ -476,7 +465,7 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
 
     attempts: list[str] = []
     for use_preset in presets:
-        tag = "flattened" if use_preset != preset else "original"
+        tag = os.path.basename(use_preset)
         for src_label, source, w_label in combos:
             kind = type(source).__name__
             before = _movies_in(out_dir)      # only judge files this attempt made
@@ -500,7 +489,7 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
 
             if good:
                 if on_success:
-                    on_success(f"{src_label}|{w_label}")
+                    on_success(f"{src_label}|{w_label}", use_preset)
                 return max(good, key=os.path.getmtime)
 
             if failed is not None:
@@ -508,7 +497,8 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
                     f"  [{tag}] {src_label} ({kind}) as {w_label}: {failed}")
                 low = failed.lower()
                 if ("unsupported combination" in low
-                        or "cannot export clip" in low):
+                        or "cannot export clip" in low
+                        or "unsupported" in low):
                     break          # the preset is wrong, not the source: each
                                    # retry only raises another modal
             elif not fresh:
@@ -517,12 +507,13 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
 
     raise RuntimeError(
         "Flame would not export this selection.\n"
-        f"preset: {preset}\n"
-        f"pattern: {note}\n"
         f"flame : {'.'.join(map(str, version()))}\n"
+        f"presets tried: {len(presets)}\n"
         "tried:\n" + "\n".join(attempts) +
-        "\nIf every line says 'Wrong input type', the preset is probably from "
-        "another version's folder — pin a current one via Settings.")
+        "\n\nIf every preset reports an unsupported frame rate, this plate's "
+        "rate is outside what any installed H.264 profile accepts. Run "
+        "AI > Testing > List Export Presets and pin a working one in "
+        "Settings.")
 
 
 # --- clip metadata --------------------------------------------------------
