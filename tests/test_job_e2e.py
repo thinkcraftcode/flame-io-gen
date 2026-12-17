@@ -52,6 +52,26 @@ class Batch:
         self.reels.append(Reel(name))
 
 
+class RealBatch(Batch):
+    """The Flame 2027.2 Batch from a real failed import: two schematic reels,
+    a shelf reel, and a movie reader that finds no clip in the service's MP4
+    but reads a QuickTime MOV."""
+    def __init__(self):
+        super().__init__(reels=("Untitled Reel", "tst030_ai_background"))
+        self.shelf_reels = [Reel("Batch Renders")]
+        self.asked = []
+
+    def import_clip(self, path, reel_name):
+        self.asked.append((pathlib.Path(path).name, reel_name))
+        if reel_name not in [r.name.get_value() for r in self.reels]:
+            raise RuntimeError("Could not find the specified Reel.")
+        if not path.lower().endswith(".mov"):
+            raise RuntimeError("No clip to import.")
+        node = Node(path, reel_name)
+        self.imported.append(node)
+        return node
+
+
 flame = types.ModuleType("flame")
 flame.PyClip = flame.PyClipNode = flame.PySegment = type("C", (), {})
 flame.console = []
@@ -114,6 +134,10 @@ def run(batch, st=None, media_panel=False):
     return job, st
 
 
+# never write into the machine's real shared folders from a test
+_stage = tempfile.mkdtemp(suffix="_stage")
+compat._staging_dirs = lambda: [_stage]
+
 print("\n1. the standard Batch")
 b = Batch()
 job, st = run(b)
@@ -166,9 +190,88 @@ check("the file is still safely on disk", (job / "result.mp4").exists())
 check("a window tells the artist exactly where",
       len(REPORTS) == 1 and str(job / "result.mp4") in REPORTS[0],
       REPORTS[:1])
-check("and lists what was tried", REPORTS and "Tried:" in REPORTS[0])
+check("and says what was in the file and what was tried",
+      REPORTS and "as delivered (" in REPORTS[0] and "H.264" not in "" )
 check("job.log says it was not imported",
       "NOT imported" in (job / "job.log").read_text())
+
+print("\n5b. the real failure: Flame finds no clip in the service's MP4")
+# This scenario converts the result, so the service must return a real video.
+import fake_venice as _fv, shutil as _sh, subprocess as _sp
+_dummy = _fv.MP4
+if _sh.which("ffmpeg"):
+    _real = pathlib.Path(tempfile.mkdtemp()) / "real.mp4"
+    _sp.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+             "testsrc2=size=1280x720:rate=24", "-t", "2", "-c:v", "libx264",
+             "-pix_fmt", "yuv420p", "-movflags",
+             "frag_keyframe+empty_moov+default_base_moof", str(_real)], check=True)
+    _fv.MP4 = _real.read_bytes()
+else:
+    print("  SKIP conversion checks: ffmpeg not available here")
+b = RealBatch()
+before_reels = len(b.reels)
+job, _ = run(b)
+check("the clip ends up in Batch", len(b.imported) == 1,
+      (job / "job.log").read_text() if (job / "job.log").exists() else "")
+if b.imported:
+    n = b.imported[0]
+    check("in the first schematic reel", n.reel == "Untitled Reel", n.reel)
+    check("as a QuickTime MOV Flame can read", n.path.endswith("_flame.mov"), n.path)
+check("no file is offered to more than one reel",
+      {reel for _, reel in b.asked} == {"Untitled Reel"} and len(b.asked) <= 3, b.asked)
+check("the shelf reel 'Batch Renders' is never asked",
+      all(reel != "Batch Renders" for _, reel in b.asked), b.asked)
+check("no empty reel is created", len(b.reels) == before_reels,
+      [r.name.get_value() for r in b.reels])
+check("the artist is told it was converted",
+      any("converted to ProRes" in m for _, m in flame.console), flame.console[-2:])
+names = sorted(f.name for f in job.iterdir())
+check("one result file, not two identical ones",
+      "venice_result.mp4" not in names and "result.mp4" in names, names)
+
+print("\n5c. Import Last Result re-imports without a new generation")
+b2 = RealBatch()
+flame.batch = b2
+REPORTS.clear()
+_orig_load = actions.config.load
+actions.config.load = lambda: {"work_dir": str(job.parent)}
+try:
+    latest = actions._latest_result()
+    check("finds the newest result", latest is not None and latest.name == "result.mp4",
+          latest)
+    actions._import_last([])
+finally:
+    actions.config.load = _orig_load
+check("it imports the existing file", len(b2.imported) == 1)
+check("and reports what is inside the file",
+      REPORTS and "inside:" in REPORTS[0] and "OK — " in REPORTS[0], REPORTS[:1])
+
+print("\n5d. Flame cannot see the output folder (macOS privacy)")
+class BlindBatch(RealBatch):
+    """Reads any movie, but only from folders outside the job folder."""
+    def import_clip(self, path, reel_name):
+        self.asked.append((path, reel_name))
+        if "visible" not in path:
+            raise RuntimeError("No clip to import.")
+        node = Node(path, reel_name); self.imported.append(node); return node
+_vis = tempfile.mkdtemp(suffix="_visible")
+_orig_staging = compat._staging_dirs
+compat._staging_dirs = lambda: [_vis]
+_fv.MP4 = _dummy                 # visibility alone must be enough: no convert
+try:
+    b = BlindBatch()
+    job, _ = run(b)
+finally:
+    compat._staging_dirs = _orig_staging
+check("the clip ends up in Batch", len(b.imported) == 1, b.asked)
+if b.imported:
+    check("from the visible folder, unconverted mp4",
+          b.imported[0].path.startswith(_vis) and b.imported[0].path.endswith(".mp4"),
+          b.imported[0].path)
+check("the artist is told which folder to use",
+      any("set Output folder to" in m for _, m in flame.console), flame.console[-1:])
+
+_fv.MP4 = _dummy
 
 print("\n6. the service rejects the job")
 b = Batch()

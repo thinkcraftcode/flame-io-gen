@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "68f3001 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "9d70b28 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -619,75 +619,83 @@ def safe_name(label: str, limit: int = 48) -> str:
 
 
 def _batch_reel_names(batch) -> list[str]:
+    """Schematic reels only. import_clip takes those by name; a shelf reel
+    such as 'Batch Renders' answers "Could not find the specified Reel"."""
     names: list[str] = []
-    for attr in ("reels", "shelf_reels"):
-        try:
-            for reel in (getattr(batch, attr, None) or []):
-                name = plain(getattr(reel, "name", ""))
-                if name and name not in names:
-                    names.append(name)
-        except Exception:
-            continue
+    try:
+        for reel in (getattr(batch, "reels", None) or []):
+            name = plain(getattr(reel, "name", ""))
+            if name and name not in names:
+                names.append(name)
+    except Exception:
+        pass
     return names
 
 
-def import_result(path: str, label: str) -> tuple[bool, str]:
-    """Bring a finished file into Flame. MUST run on the main thread.
+_NO_CLIP = ("no clip to import", "no clip", "unsupported", "cannot read",
+            "invalid media")
 
-    Tries, in order, and stops at the first that works:
-      1. each existing reel of the current Batch, by its real name
-      2. the stock name "Schematic Reel 1"
-      3. a new Batch reel created for the purpose
-      4. the Media Panel, via flame.import_clips, on the Desktop or a library
-    Returns (ok, message). The message always names where the file is.
+
+def _import_file(path: str, label: str) -> tuple[bool, str, list[str], bool]:
+    """One file, every destination. Returns (ok, message, tried, unreadable).
+
+    `unreadable` means Flame looked inside the file and found no clip — a
+    verdict on the file, not on the destination, so asking every other reel
+    the same question only adds noise and the caller should convert instead.
     """
-    label = safe_name(label)
     tried: list[str] = []
-
+    unreadable = False
     batch = getattr(flame, "batch", None)
     importer = getattr(batch, "import_clip", None) if batch is not None else None
 
     if callable(importer):
-        candidates = _batch_reel_names(batch)
-        if "Schematic Reel 1" not in candidates:
-            candidates.append("Schematic Reel 1")
+        existing = _batch_reel_names(batch)
+        candidates = list(existing)
+        if not candidates:
+            candidates = ["Schematic Reel 1"]
 
-        def _try(reel_name):
+        for reel_name in candidates:
             try:
                 node = importer(path, reel_name)
             except Exception as exc:
                 tried.append(f"Batch reel '{reel_name}': {exc}")
-                return None
+                if any(k in str(exc).lower() for k in _NO_CLIP):
+                    unreadable = True
+                    break
+                continue
             if node is None:
                 tried.append(f"Batch reel '{reel_name}': returned nothing")
-            return node
+                continue
+            try:
+                node.name = label
+            except Exception:
+                pass
+            return True, f"imported into Batch reel '{reel_name}' as {label}", tried, False
 
-        for reel_name in candidates:
-            node = _try(reel_name)
-            if node is not None:
-                try:
-                    node.name = label
-                except Exception:
-                    pass
-                return True, f"imported into Batch reel '{reel_name}' as {label}"
-
+        # Only make a reel when the Batch truly has none; an empty new reel
+        # beside existing ones helps nobody.
         creator = getattr(batch, "create_reel", None)
-        if callable(creator):
+        if not existing and not unreadable and callable(creator):
             try:
                 creator("AI Results")
-                node = _try("AI Results")
+                node = importer(path, "AI Results")
                 if node is not None:
                     try:
                         node.name = label
                     except Exception:
                         pass
-                    return True, f"imported into new Batch reel 'AI Results' as {label}"
+                    return True, (f"imported into new Batch reel 'AI Results' "
+                                  f"as {label}"), tried, False
             except Exception as exc:
-                tried.append(f"creating a Batch reel: {exc}")
+                tried.append(f"new Batch reel: {exc}")
+                if any(k in str(exc).lower() for k in _NO_CLIP):
+                    unreadable = True
     else:
         tried.append("no Batch with import_clip is available")
 
-    # Outside Batch: any Media Panel destination is better than nothing.
+    if unreadable:
+        return False, "", tried, True
+
     media_import = getattr(flame, "import_clips", None)
     if callable(media_import):
         destinations = []
@@ -700,22 +708,110 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
                 destinations.append((f"library '{plain(lib.name)}'", lib))
         except Exception as exc:
             tried.append(f"finding a Media Panel destination: {exc}")
-        for where, dest in destinations[:6]:
+        empties = 0
+        for where, dest in destinations[:4]:
             try:
                 clips = media_import(path, dest)
-                if clips:
-                    try:
-                        clips[0].name = label
-                    except Exception:
-                        pass
-                    return True, f"imported into the Media Panel, {where}, as {label}"
-                tried.append(f"{where}: returned nothing")
             except Exception as exc:
                 tried.append(f"{where}: {exc}")
+                continue
+            if clips:
+                try:
+                    clips[0].name = label
+                except Exception:
+                    pass
+                return True, (f"imported into the Media Panel, {where}, as "
+                              f"{label}"), tried, False
+            tried.append(f"{where}: returned nothing")
+            empties += 1
+            if empties >= 2:           # the file, not the destination
+                return False, "", tried, True
+    return False, "", tried, unreadable
 
+
+def _staging_dirs() -> list[str]:
+    """Places outside the artist's protected home folders. On macOS, Documents
+    and Desktop are privacy-protected per application, and Flame reads media
+    through helper services that may not be allowed in even when Python is —
+    the folder then simply does not exist as far as Flame is concerned."""
+    out = []
+    for base in ("/Users/Shared", "/var/tmp", "/tmp"):
+        if not os.path.isdir(base):
+            continue
+        d = os.path.join(base, "flame-io-gen")
+        try:
+            os.makedirs(d, exist_ok=True)
+            probe = os.path.join(d, ".w")
+            open(probe, "w").close()
+            os.remove(probe)
+            out.append(d)
+        except OSError:
+            continue
+    return out
+
+
+def import_result(path: str, label: str) -> tuple[bool, str]:
+    """Bring a finished file into Flame. MUST run on the main thread.
+
+    The file is tried as it came. If Flame finds no clip in it — its movie
+    reader is stricter than a desktop player's — the file is rewritten as
+    ProRes in a QuickTime MOV and tried again. The message always says what
+    was in the file, what was tried, and where the file is.
+    """
+    try:
+        from . import transcode
+    except ImportError:
+        import transcode
+
+    label = safe_name(label)
+    what = transcode.describe(path)
+
+    ok, message, tried, unreadable = _import_file(path, label)
+    if ok:
+        return True, message
+
+    notes = [f"as delivered ({what}):"] + [f"  {t}" for t in tried]
+
+    # Same file, from a folder Flame is sure to be able to see.
+    import shutil
+    source = path
+    src = os.path.abspath(path)
+    job = os.path.basename(os.path.dirname(src))
+    for folder in _staging_dirs():
+        if src.startswith(folder + os.sep):
+            continue
+        staged = os.path.join(folder, f"{job}_{os.path.basename(src)}")
+        try:
+            shutil.copyfile(src, staged)
+        except OSError as exc:
+            notes.append(f"copy to {folder}: {exc}")
+            continue
+        ok, message, tried2, _ = _import_file(staged, label)
+        if ok:
+            return True, (message + f" (from {staged} — Flame could not see "
+                          f"{os.path.dirname(src)}; set Output folder to "
+                          f"{folder} in Settings)")
+        notes += [f"copied to {staged}:"] + [f"  {t}" for t in tried2]
+        source = staged                  # convert next to a visible copy
+        break
+
+    converted, how = transcode.for_flame(source)
+    notes += [f"  {h}" for h in how]
+    if converted:
+        ok, message, tried2, _ = _import_file(str(converted), label)
+        if ok:
+            return True, message + " (converted to ProRes — Flame could not read the original)"
+        notes += [f"converted ({transcode.describe(converted)}):"]
+        notes += [f"  {t}" for t in tried2]
+
+    for leftover in {source, str(converted) if converted else source} - {path}:
+        try:
+            os.remove(leftover)          # no strays outside the job folder
+        except OSError:
+            pass
     return False, ("could not import it automatically.\n\nThe finished file "
-                   f"is here — drag it into Flame:\n{path}\n\nTried:\n  "
-                   + "\n  ".join(tried))
+                   f"is here — drag it into Flame:\n{path}\n\n"
+                   + "\n".join(notes))
 
 
 def import_to_batch(path: str, label: str, on_done=None) -> None:

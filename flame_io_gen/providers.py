@@ -485,7 +485,10 @@ class Venice:
         if uri.startswith("file://"):          # retrieve handed us the file
             src = pathlib.Path(uri[len("file://"):])
             if src != dest:
-                dest.write_bytes(src.read_bytes())
+                try:
+                    src.replace(dest)          # move: one file, not two copies
+                except OSError:
+                    dest.write_bytes(src.read_bytes())
             return dest
         try:                                   # pre-signed: no auth expected
             body, _ = net.request(uri, timeout=600)

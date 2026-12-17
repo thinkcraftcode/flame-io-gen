@@ -125,3 +125,150 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
     after = dest.stat().st_size / 1e6
     return dest, (f"re-encoded {before:.0f} MB → {after:.1f} MB H.264"
                   + (f" at {height}p" if height else ""))
+
+
+# --- making a service's result readable by Flame ----------------------------
+# Flame answered "No clip to import" for a perfectly playable MP4 that came
+# back from a service. Its movie reader is stricter than a desktop player:
+# fragmented MP4 and newer codecs are the usual reasons. So the result can be
+# described (what is actually in the file) and, when Flame refuses it,
+# rewritten as ProRes in a QuickTime MOV — the format Flame is surest of.
+_CODECS = {"avc1": "H.264", "avc3": "H.264", "hvc1": "HEVC", "hev1": "HEVC",
+           "av01": "AV1", "vp09": "VP9", "vp08": "VP8", "mp4v": "MPEG-4",
+           "apch": "ProRes 422 HQ", "apcn": "ProRes 422", "apcs": "ProRes LT",
+           "apco": "ProRes Proxy", "ap4h": "ProRes 4444"}
+_CONTAINERS = (b"moov", b"trak", b"mdia", b"minf", b"stbl")
+
+
+def _boxes(data: bytes, start: int, end: int):
+    pos = start
+    while pos + 8 <= end:
+        size = int.from_bytes(data[pos:pos + 4], "big")
+        kind = data[pos + 4:pos + 8]
+        header = 8
+        if size == 1 and pos + 16 <= end:
+            size = int.from_bytes(data[pos + 8:pos + 16], "big")
+            header = 16
+        elif size == 0:
+            size = end - pos
+        if size < header or pos + size > end:
+            return
+        yield kind, pos + header, pos + size
+        pos += size
+
+
+def inspect(path) -> dict:
+    """What is in an MP4/MOV: brand, video codec, and whether it is
+    fragmented. Never raises; unknowns are reported as such."""
+    info = {"brand": "?", "codec": "?", "codec_tag": "?", "fragmented": False,
+            "size_mb": 0.0}
+    try:
+        data = pathlib.Path(path).read_bytes()
+    except Exception as exc:
+        info["error"] = str(exc)
+        return info
+    info["size_mb"] = len(data) / 1e6
+
+    def walk(start, end, in_video):
+        handler = in_video
+        children = list(_boxes(data, start, end))
+        for kind, a, b in children:          # the handler says what a trak is
+            # QuickTime adds a second, data-handler hdlr ("dhlr") inside minf;
+            # only the media handler says whether this is the video track.
+            if kind == b"hdlr" and b - a >= 12 and data[a + 4:a + 8] != b"dhlr":
+                handler = data[a + 8:a + 12] == b"vide"
+        for kind, a, b in children:
+            if kind == b"ftyp":
+                info["brand"] = data[a:a + 4].decode("latin-1").strip()
+            elif kind in (b"moof", b"mvex"):
+                info["fragmented"] = True
+            elif kind == b"stsd" and handler and b - a >= 16:
+                tag = data[a + 12:a + 16].decode("latin-1")
+                info["codec_tag"] = tag
+                info["codec"] = _CODECS.get(tag, tag)
+            elif kind in _CONTAINERS:
+                walk(a, b, handler)
+
+    try:
+        walk(0, len(data), False)
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
+def describe(path) -> str:
+    i = inspect(path)
+    text = (f"{i['size_mb']:.1f} MB, brand {i['brand']}, video {i['codec']}"
+            f" ({i['codec_tag']})"
+            + (", FRAGMENTED" if i["fragmented"] else ", not fragmented"))
+    return text + (f", unreadable: {i['error']}" if i.get("error") else "")
+
+
+def find_avconvert() -> str | None:
+    """macOS ships its own converter, which needs no admin rights."""
+    found = shutil.which("avconvert")
+    if found:
+        return found
+    return "/usr/bin/avconvert" if os.path.isfile("/usr/bin/avconvert") else None
+
+
+_AV_PRESETS = ("PresetAppleProRes422LPCM", "PresetHighestQuality",
+               "Preset1920x1080")
+
+
+def for_flame(src) -> tuple[pathlib.Path | None, list[str]]:
+    """Rewrite a result as a QuickTime MOV that Flame will read.
+
+    Returns (new_path or None, notes). ffmpeg is used when present; otherwise
+    macOS's own avconvert. Each attempt's own output is kept in the notes, so
+    a failure explains itself.
+    """
+    src = pathlib.Path(src)
+    notes: list[str] = []
+    dest = src.with_name(src.stem + "_flame.mov")
+
+    def good(path):
+        return path.exists() and path.stat().st_size > 4096
+
+    exe = find_ffmpeg()
+    if exe:
+        cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), "-an",
+               "-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt",
+               "yuv422p10le", str(dest)]
+        try:
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+            if done.returncode == 0 and good(dest):
+                return dest, [f"converted with ffmpeg to ProRes: {dest.name}"]
+            notes.append("ffmpeg: " + ((done.stderr or "").strip()[-300:] or "failed"))
+        except Exception as exc:
+            notes.append(f"ffmpeg: {exc}")
+    else:
+        notes.append("ffmpeg: not installed")
+
+    av = find_avconvert()
+    if not av:
+        notes.append("avconvert: not found")
+        return None, notes
+
+    for preset in _AV_PRESETS:
+        for extra in (["--replace"], []):
+            try:
+                if dest.exists():
+                    dest.unlink()
+            except OSError:
+                pass
+            cmd = [av, "--preset", preset, "--source", str(src),
+                   "--output", str(dest)] + extra
+            try:
+                done = subprocess.run(cmd, capture_output=True, text=True,
+                                      timeout=900)
+            except Exception as exc:
+                notes.append(f"avconvert {preset}: {exc}")
+                continue
+            if done.returncode == 0 and good(dest):
+                return dest, notes + [
+                    f"converted with avconvert ({preset}): {dest.name}"]
+            out = ((done.stderr or "") + (done.stdout or "")).strip()
+            notes.append(f"avconvert {preset}{' --replace' if extra else ''}: "
+                         f"exit {done.returncode}: {out[-400:] or 'no output'}")
+    return None, notes

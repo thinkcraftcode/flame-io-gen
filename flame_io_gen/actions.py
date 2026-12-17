@@ -360,6 +360,52 @@ def _list_presets(_selection):
     _dialog().show_report(report)
 
 
+def _latest_result():
+    """Newest finished result under the output folder, or None."""
+    root = pathlib.Path(config.load()["work_dir"]).expanduser()
+    found = []
+    try:
+        for job in root.iterdir():
+            if not job.is_dir():
+                continue
+            for name in ("result.mp4", "result.mov", "result.webm"):
+                f = job / name
+                if f.exists() and f.stat().st_size > 4096:
+                    found.append(f)
+    except Exception:
+        pass
+    return max(found, key=lambda f: f.stat().st_mtime) if found else None
+
+
+def _import_last(_selection):
+    """Import the newest result again. Costs nothing — no upload, no
+    generation — so the import step can be fixed or retried on a file that
+    already exists."""
+    try:
+        from . import transcode
+    except ImportError:
+        import transcode
+    latest = _latest_result()
+    if latest is None:
+        _dialog().show_report("No finished result found under\n"
+                              f"{config.load()['work_dir']}")
+        return
+    ok, message = compat.import_result(str(latest), "ai_" + latest.parent.name)
+    report = (f"Import last result\n{'=' * 50}\n"
+              f"build : {compat.BUILD}\n"
+              f"file  : {latest}\n"
+              f"inside: {transcode.describe(latest)}\n"
+              f"ffmpeg: {transcode.find_ffmpeg() or 'not installed'}\n"
+              f"avconvert: {transcode.find_avconvert() or 'not found'}\n\n"
+              + ("OK — " if ok else "FAILED — ") + message)
+    print(report)
+    try:
+        (latest.parent / "import_test.txt").write_text(report)
+    except Exception:
+        pass
+    _dialog().show_report(report)
+
+
 def _is_clip(selection):
     if len(selection) != 1:
         return False
@@ -398,6 +444,7 @@ def _guard(fn):
 #   (label, handler name, visibility, submenu)
 _MENU = (
     ("Edit with AI...",      "_launch",          "_is_clip", None),
+    ("Import Last Result",   "_import_last",     "_always",  None),
     ("Test Export Only",     "_test_export",     "_is_clip", "Testing"),
     ("Test Connection",      "_test_connection", "_always",  "Testing"),
     ("List Export Presets",  "_list_presets",    "_always",  "Testing"),
