@@ -19,6 +19,9 @@ def _req(url, data=None, headers=None, method=None):
     except Exception as exc:
         raise RuntimeError(net.explain(exc)) from None
 
+# One rule for every service: status is checked, and shown, this often.
+POLL_SECONDS = 3
+
 class Google:
     """Gemini Omni video editing, via the Interactions API."""
     key_name, label = "google_api_key", "Google Gemini Omni"
@@ -103,7 +106,7 @@ class Runway:
             t = json.loads(_req(f"{self.API}/tasks/{task}", headers=self._h(key)))
             if t["status"] == "SUCCEEDED": return t["output"][0], key
             if t["status"] in ("FAILED", "CANCELLED"): raise RuntimeError(t.get("failure", t["status"]))
-            time.sleep(10)
+            time.sleep(POLL_SECONDS)
 
     def download(self, key, uri, dest):
         data = _req(uri)
@@ -129,7 +132,7 @@ class Venice:
     key_name, label = "venice_api_key", "Venice"
     API = "https://api.venice.ai/api/v1"
     DEFAULT_MAX_MB = 25          # encoded size; overridable in config
-    POLL_SECONDS = 10
+    POLL_SECONDS = POLL_SECONDS
 
     # Venice model ids are prefixed by family. Map the known ones to a vendor
     # name; anything new falls back to its first id segment.
@@ -440,13 +443,13 @@ class Venice:
                     raise RuntimeError(
                         "Venice reports COMPLETED but returned no video: "
                         + str(status)[:300])
-                time.sleep(2)
+                time.sleep(poll)
                 continue
             if state in ("FAILED", "ERROR", "CANCELLED", "REJECTED"):
                 raise RuntimeError(f"Venice reports {state}: {str(status)[:300]}")
 
             waited = time.time() - started
-            if waited - last_told >= 10:
+            if waited - last_told >= poll:
                 last_told = waited
                 typical = (status or {}).get("average_execution_time")
                 eta = ""

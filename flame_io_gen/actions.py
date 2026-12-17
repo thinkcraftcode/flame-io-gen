@@ -46,8 +46,13 @@ def _run_job(src, job, opts, cfg):
     def say(msg, where=None):
         if where:
             stage["name"] = where
-        trail.append(f"{stage['name']}: {msg}")
-        compat.notify(f"{stage['name']}: {msg}")
+        line = f"{stage['name']}: {msg}"
+        beat = ": generating — "        # progress ticks overwrite each other
+        if beat in line and trail and beat in trail[-1]:
+            trail[-1] = line
+        else:
+            trail.append(line)
+        compat.notify(line)
 
     try:
         # A Flame H.264 export of a few megabytes goes out untouched — the
