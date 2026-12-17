@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "57d07cc (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "2d60466 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -657,6 +657,23 @@ def probe(clip=None) -> str:
         lines += [f"  {h}" for h in hints]
     else:
         lines.append("menu syntax     : no example files found under /opt/Autodesk")
+
+    try:
+        try:
+            from . import transcode
+        except ImportError:
+            import transcode
+        ok, where = transcode.available()
+        lines.append(f"ffmpeg             : {where}")
+        if not ok:
+            lines.append("  REQUIRED: Flame's H.264 presets may refuse this")
+            lines.append("  plate's frame rate, in which case the export is")
+            lines.append("  ProRes and must be re-encoded before upload.")
+            lines.append("  Install with: brew install ffmpeg")
+            for place in transcode.searched():
+                lines.append(f"    looked in {place}")
+    except Exception as exc:
+        lines.append(f"ffmpeg             : unknown ({exc})")
 
     attrs = exporter_attributes()
     if attrs:

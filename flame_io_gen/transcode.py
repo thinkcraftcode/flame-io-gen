@@ -15,8 +15,17 @@ import pathlib
 import shutil
 import subprocess
 
-_CANDIDATES = ("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg",
-               "/opt/homebrew/bin/ffmpeg", "/opt/Autodesk/io/bin/ffmpeg")
+_CANDIDATES = (
+    "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg",
+    "/opt/local/bin/ffmpeg", "/sw/bin/ffmpeg",
+    # Flame ships its own media tooling, and artists often keep a build in
+    # their home directory.
+    "/opt/Autodesk/io/bin/ffmpeg", "/opt/Autodesk/mediaconverter/ffmpeg",
+    os.path.expanduser("~/ffmpeg/ffmpeg"), os.path.expanduser("~/bin/ffmpeg"),
+    "/Applications/ffmpeg", "/usr/local/opt/ffmpeg/bin/ffmpeg",
+)
+_GLOBS = ("/opt/Autodesk/*/bin/ffmpeg", "/opt/Autodesk/*/ffmpeg",
+          os.path.expanduser("~/ffmpeg/*/ffmpeg"))
 
 _HEIGHTS = {"360p": 360, "480p": 480, "540p": 540, "720p": 720,
             "1080p": 1080, "1440p": 1440, "2160p": 2160, "4k": 2160}
@@ -29,7 +38,22 @@ def find_ffmpeg() -> str | None:
     for path in _CANDIDATES:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
+    import glob as _glob
+    for pattern in _GLOBS:
+        for path in _glob.glob(pattern):
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path
     return None
+
+
+def searched() -> list[str]:
+    """Where find_ffmpeg looked, for the self test."""
+    return ["$PATH"] + list(_CANDIDATES) + list(_GLOBS)
+
+
+def available() -> tuple[bool, str]:
+    exe = find_ffmpeg()
+    return (True, exe) if exe else (False, "not found")
 
 
 def target_height(resolution, source_height: int) -> int | None:
@@ -55,9 +79,14 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
 
     exe = find_ffmpeg()
     if not exe:
-        return src, ("ffmpeg not found — sending the export as-is. If the "
-                     "service rejects it as too large, install ffmpeg or "
-                     "shorten the range.")
+        raise RuntimeError(
+            f"ffmpeg is not installed on this machine, so the {before:.0f} MB "
+            "export cannot be re-encoded for upload.\n\n"
+            "Flame's H.264 presets here refuse this plate's frame rate, so it "
+            "exported as ProRes, which every service rejects as too large.\n\n"
+            "Fix: install ffmpeg (brew install ffmpeg), or put a build at "
+            "~/ffmpeg/ffmpeg. Run AI > Testing > Run Self Test to confirm it "
+            "is seen.")
 
     cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), "-an"]
     height = target_height(resolution, source_height)

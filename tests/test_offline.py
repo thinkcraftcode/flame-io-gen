@@ -262,6 +262,20 @@ check("a file ffmpeg cannot read is passed through, not lost",
       _tco.path.exists(str(_out)), f"{_out} / {_note}")
 check("the reason is explained", bool(_note), _note)
 
+_real_find = _tc.find_ffmpeg
+_tc.find_ffmpeg = lambda: None
+try:
+    _tc.to_h264(_fake, _tco.path.join(_tmp, "out2.mp4"))
+    _raised = ""
+except RuntimeError as exc:
+    _raised = str(exc)
+finally:
+    _tc.find_ffmpeg = _real_find
+check("a missing ffmpeg stops the job instead of uploading a huge file",
+      "not installed" in _raised, _raised[:80])
+check("the message says how to fix it", "brew install ffmpeg" in _raised)
+check("the search path is reportable", len(_tc.searched()) > 5)
+
 print("\nthread safety — this class of bug ABORTS Flame, it does not raise")
 import ast as _ast, threading as _th
 

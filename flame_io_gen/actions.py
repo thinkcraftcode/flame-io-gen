@@ -41,10 +41,12 @@ def _run_job(src, job, opts, cfg):
     prov = PROVIDERS[opts["service"]]
     key = cfg[prov.key_name]
     stage = {"name": prov.label.split()[0]}
+    trail: list[str] = []
 
     def say(msg, where=None):
         if where:
             stage["name"] = where
+        trail.append(f"{stage['name']}: {msg}")
         compat.notify(f"{stage['name']}: {msg}")
 
     try:
@@ -84,7 +86,10 @@ def _run_job(src, job, opts, cfg):
         say(f"failed: {exc}")
         print(traceback.format_exc())
         report = (f"stage: {stage['name']}\n"
-                  f"build: {compat.BUILD}\n\n" + traceback.format_exc())
+                  f"build: {compat.BUILD}\n"
+                  f"ffmpeg: {transcode.available()[1]}\n\n"
+                  "progress:\n" + "\n".join(f"  {t}" for t in trail)
+                  + "\n\n" + traceback.format_exc())
         for label, mod in (("client", "client"), ("net", "net")):
             try:                   # the exact bytes we sent and got back
                 try:
