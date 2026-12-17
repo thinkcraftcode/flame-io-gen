@@ -21,7 +21,7 @@ except ImportError:            # Flame imported this file as a loose module
     import compat, config
     from providers import PROVIDERS
 
-MIN_SUPPORTED = (2026, 2)
+TARGET = (2027, 2)          # the only version this is built for
 
 
 def _dialog():
@@ -104,10 +104,9 @@ def _self_test(selection):
     Run this first on any new Flame version and send me the report."""
     clip = selection[0] if selection else None
     report = compat.probe(clip)
-    if not compat.at_least(*MIN_SUPPORTED):
-        report += (f"\n\nNOTE: built for Flame 2027.2, tested back to "
-                   f"{MIN_SUPPORTED[0]}.{MIN_SUPPORTED[1]}. This reports "
-                   f"{'.'.join(map(str, compat.version()))}.")
+    if not compat.at_least(*TARGET):
+        report += (f"\n\nNOTE: built for Flame {TARGET[0]}.{TARGET[1]}; this "
+                   f"reports {'.'.join(map(str, compat.version()))}.")
     print(report)
     out = pathlib.Path(config.load()["work_dir"]) / "selftest.txt"
     try:

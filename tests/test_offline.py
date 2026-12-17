@@ -88,17 +88,15 @@ report = compat.probe(_FakeClip())
 check("probe mentions the preset", "H.264 preset" in report)
 check("probe reports the clip", "selected clip type" in report)
 
-print("\nversion-matched presets beat another version's folder")
+print("\npresets from the running version win; any other folder loses")
 import unittest.mock as _mock
+PRESET = ("/opt/Autodesk/presets/{v}/export/presets/flame/movie_file/"
+          "QuickTime/QuickTime (H.264 720p 8Mbits).xml")
 with _mock.patch.object(compat, "version", lambda: (2027, 2, 0)):
-    cur = compat._score_preset("/opt/Autodesk/presets/2027.2/export/presets/"
-                               "flame/movie_file/QuickTime/"
-                               "QuickTime (H.264 720p 8Mbits).xml")
-    old = compat._score_preset("/opt/Autodesk/presets/2024.2.1/export/presets/"
-                               "flame/movie_file/QuickTime/"
-                               "QuickTime (H.264 720p 8Mbits).xml")
-check("2027.2 preset beats the 2024.2.1 one", cur > old, f"{cur} vs {old}")
-check("the stale-version penalty is decisive", cur - old >= 1000, str(cur - old))
+    cur   = compat._score_preset(PRESET.format(v="2027.2"))
+    other = compat._score_preset(PRESET.format(v="2030.1"))
+check("running version's preset wins", cur > other, f"{cur} vs {other}")
+check("the mismatch penalty is decisive", cur - other >= 1000, str(cur - other))
 
 print("\nexport source unwrapping")
 class _Node:                      # what a Batch selection looks like

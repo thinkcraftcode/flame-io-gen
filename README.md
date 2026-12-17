@@ -8,7 +8,10 @@ it has run inside a real Flame yet. Lines marked `TODO(verify)` are educated
 guesses about Google's and Runway's request shapes and about Flame 2027's
 export and clip APIs. Expect to fix a few of those on first run.
 
-Built for **Flame 2027.2**, tested back to **2026.2**. Linux and macOS.
+Built for **Flame 2027.2**. Linux and macOS.
+
+No version number is hardcoded anywhere: the running version is read at
+runtime and the export preset is chosen from that version's own folder.
 
 Autodesk's Python API reference is not published anywhere checkable from
 outside a Flame install, and the names drift between releases. So the package

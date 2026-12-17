@@ -1,6 +1,7 @@
 """Flame API compatibility layer.
 
-Target: Flame 2027.2. Falls back to 2026.2 and, where it costs nothing, older.
+Target: Flame 2027.2. Nothing here is pinned to a version number — the running
+version is read at runtime and everything keys off that.
 
 Why this file exists: Autodesk's Python API reference is not published in a
 form that can be checked from outside a Flame install, and the names drift
@@ -15,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, traceback
 
-BUILD = "4bdb24c (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "84987c4 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -109,8 +110,9 @@ def _score_preset(path: str) -> int:
 
     score = 0
 
-    # A preset from another Flame version's folder is a real hazard: 2027.2
-    # rejected a 2024.2.1 preset outright with "Wrong input type".
+    # A preset from any folder other than the running version's is a hazard —
+    # Flame rejects a mismatched preset with "Wrong input type". The tag comes
+    # from whatever version Flame reports, so this needs no maintenance.
     tag = _version_tag()
     if tag:
         if f"/{tag}" in path or f"/{tag}." in path:
