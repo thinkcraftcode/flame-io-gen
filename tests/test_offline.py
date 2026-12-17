@@ -504,17 +504,11 @@ check("every action in the table is in the menu",
       str(set(acts) ^ {label for label, *_ in actions_mod._MENU}))
 check("every handler the table names exists",
       all(callable(getattr(actions_mod, h, None))
-          for _, h, _, _ in actions_mod._MENU))
-check("List Export Presets is reachable", "List Export Presets" in acts,
-      str(sorted(acts)))
-check("Edit with AI is top level and first",
-      "hierarchy" not in acts["Edit with AI..."]
-      and acts["Edit with AI..."]["order"] == 1)
-for t in ("Test Export Only", "Test Connection", "List Export Presets",
-          "Run Self Test"):
-    check(f"{t} sits under Testing",
-          acts.get(t, {}).get("hierarchy") == ["Testing"],
-          str(acts.get(t, {}).get("hierarchy")))
+          for _, h, _ in actions_mod._MENU))
+check("the menu is exactly the three artist-facing items",
+      list(acts) == ["Edit with AI...", "Import Last Result", "Run Self Test"],
+      str(list(acts)))
+check("no submenu key Flame ignores", all("hierarchy" not in a for a in acts.values()))
 check("orders are unique and sequential",
       sorted(a["order"] for a in acts.values()) == list(range(1, len(acts) + 1)))
 for a in menu[0]["actions"]:

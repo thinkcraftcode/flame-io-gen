@@ -201,6 +201,7 @@ check("job.log says it was not imported",
 
 print("\n5b. the real failure: Flame finds no clip in the service's MP4")
 # This scenario converts the result, so the service must return a real video.
+import re as _re
 import fake_venice as _fv, shutil as _sh, subprocess as _sp
 _dummy = _fv.MP4
 if _sh.which("ffmpeg"):
@@ -277,6 +278,30 @@ if b.imported:
           b.imported[0].path)
 check("the artist is told which folder to use",
       any("set Output folder to" in m for _, m in flame.console), flame.console[-1:])
+
+print("\n5e. a result.mp4 from an earlier build is renamed on disk")
+_old = pathlib.Path(tempfile.mkdtemp()) / "20261217_122924"
+_old.mkdir()
+(_old / "tst050_no_people_v2.mp4").write_bytes(b"x" * 5000)
+(_old / "result.mp4").write_bytes(b"y" * 5000)
+_new = actions._rename_legacy(_old / "result.mp4")
+check("named after the plate, with _ai-gen_ and a stamp",
+      _re.fullmatch(r"tst050_no_people_v2_ai-gen_\d{6}_\d{4}\.mp4", _new.name), _new.name)
+check("renamed, not copied",
+      _new.exists() and not (_old / "result.mp4").exists(),
+      str(sorted(f.name for f in _old.iterdir())))
+
+print("\n5f. the self test is the single diagnostic")
+REPORTS.clear()
+actions.config.load = lambda: {"work_dir": tempfile.mkdtemp(), "export_preset": ""}
+actions.net = None
+try:
+    actions._self_test([])
+finally:
+    actions.config.load = _orig_load
+check("it reports connection and presets in one window",
+      REPORTS and "Connection" in REPORTS[0] and "Export presets" in REPORTS[0],
+      REPORTS[0][-300:] if REPORTS else "no report")
 
 _fv.MP4 = _dummy
 

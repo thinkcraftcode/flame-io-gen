@@ -6,8 +6,11 @@ result back as a node in the same Batch setup.
 Flame 2027.2, macOS and Linux. Python hook, standard library only — nothing
 is installed into Flame's Python.
 
-> Working, but not yet proven end to end: every stage runs except the
-> generation itself, which is waiting on a paid Google plan.
+| | Status |
+|---|---|
+| Flame 2027.2, macOS, Venice | Working end to end: export, generate, import |
+| Linux | Untested |
+| Runway, Google direct | Untested against the live services |
 
 ## Install
 
@@ -33,15 +36,10 @@ Right-click a clip in Batch or the Media Panel:
 
 ```
 AI
-├── Edit with AI...
-├── Test Export Only        export and stop — no key, no network
-├── Test Connection         reach each service, report the CA bundle
-├── List Export Presets     every preset, with its codec and profile
-└── Run Self Test           build, resolved API, presets, clip info
+├── Edit with AI...        send the clip, get the result back in Batch
+├── Import Last Result     re-import the newest result; costs nothing
+└── Run Self Test          Flame API, connections, export presets
 ```
-
-The testing entries ask to sit in a `Testing` submenu, which Flame 2023.2+
-documents but this one ignores, so they list flat.
 
 **Edit with AI** opens one window:
 
@@ -61,6 +59,7 @@ documents but this one ignores, so they list flat.
 │  Frame rate      25            24        ◀amber│
 │  Duration        17.3s         10.0s     ◀amber│
 │  Upload size     ~130 MB       over cap  ◀amber│
+│  Save to  [ /Users/Shared/flame-io-gen ] [...] │
 │                                                │
 │        [ Settings... ]   [ Cancel ]  [ Send ]  │
 └────────────────────────────────────────────────┘
@@ -68,8 +67,9 @@ documents but this one ignores, so they list flat.
 
 Anything the service will change is amber before you send. Send closes the
 window; the export is quick and blocking, then upload and generation run in
-the background while you keep working. The result imports to the current
-Batch schematic.
+the background while you keep working. The result imports into the first
+reel of the current Batch, named `<original>_ai-gen_<yymmdd_hhmm>` — the same
+name as the file on disk.
 
 ## Services
 
@@ -93,8 +93,8 @@ Model  [ ByteDance — Seedance 2.0 V2V   (v2v)     ]
 
 A Flame H.264 export of a few megabytes is sent untouched — the normal path,
 needing nothing installed. Only a heavy export is re-encoded first, which
-means Flame fell back to ProRes because its H.264 presets refused the plate's
-frame rate; that re-encode needs `ffmpeg`, and without it the job stops and
+means Flame used a high-bitrate broadcast preset because the lighter H.264
+ones refused the plate's frame rate; that re-encode needs `ffmpeg`, and without it the job stops and
 says so rather than uploading something the service will reject.
 
 Venice takes the plate inline as base64, so the window shows the estimated
@@ -114,8 +114,8 @@ folder, an export preset override and a CA bundle override.
 Pinning a preset in **Export preset** makes it the only one used — no
 ranking, no walking the list, one export call and no dialogs from failed
 attempts. Whichever preset first produces a usable file is pinned
-automatically. **AI → Testing → List Export Presets** shows what is
-available, with the codec and profile each resolves to. Stored in
+automatically. **AI → Run Self Test** lists what is available, with the
+codec and profile each resolves to. Stored in
 `~/.config/flame-io-gen/config.json`, mode 600.
 
 A facility-wide key set in `FLAME_IOGEN_VENICE_KEY`,
@@ -123,9 +123,14 @@ A facility-wide key set in `FLAME_IOGEN_VENICE_KEY`,
 
 ## Output
 
-`/Users/Shared/flame-io-gen/<yymmdd_hhmm>/` on macOS, `~/flame-io-gen/` on Linux (change it under **Save to** on the popup) — the exported plate, the result, and
-`error.log` if a job failed. The log carries the stage, the build, and every
-API request and response with the key redacted.
+Each job gets a `<yymmdd_hhmm>` folder under **Save to** on the popup
+(default `/Users/Shared/flame-io-gen` on macOS, `~/flame-io-gen` on Linux):
+the exported plate, the result, `job.log`, and `error.log` if it failed. The
+log carries the stage, the build, and every API request and response with
+the key redacted.
+
+On macOS keep the folder out of `~/Documents` and `~/Desktop`: Flame cannot
+read them, and the import fails.
 
 ## Before client work
 
@@ -154,16 +159,29 @@ docs/            Flame-specific constraints worth reading before editing
 Adding a service means one class in `providers.py` with `list_models`, `run`
 and `download`. The dialog, limits panel and Batch import pick it up.
 
-## Tests
+## Contributing
 
-```bash
-python3 tests/test_offline.py      # logic, presets, threading rules
-python3 tests/test_venice_e2e.py   # the Venice API path, against a local server
-python3 tests/test_job_e2e.py      # the whole job, with a fake Flame
+Most wanted: a run on Linux, a live Runway job, a live Google job.
 
-pip install PySide6-Essentials
-QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py  # builds the real UI
-```
+1. Read [docs/flame-notes.md](docs/flame-notes.md) first. Two rules crash
+   Flame if broken: the hook file stays at the top level, and the Flame API
+   is only touched on the main thread.
+2. Run the tests. None of them need Flame, a key, or a network service:
+
+   ```bash
+   python3 tests/test_offline.py      # logic, presets, threading rules
+   python3 tests/test_venice_e2e.py   # the Venice API path, against a local server
+   python3 tests/test_job_e2e.py      # the whole job, with a fake Flame
+
+   pip install PySide6-Essentials
+   QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py  # builds the real UI
+   ```
+3. Reporting a bug: attach `selftest.txt` from **AI → Run Self Test** and the
+   job's `error.log` or `job.log`. Keys are already redacted; check that the
+   prompt and file names are fine to share.
+
+Never commit a key, and never add an option that turns off certificate
+checking.
 
 [docs/flame-notes.md](docs/flame-notes.md) — the non-obvious Flame rules this
 code depends on. Read it before changing `compat.py` or `actions.py`.

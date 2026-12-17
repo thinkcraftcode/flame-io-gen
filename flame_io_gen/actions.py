@@ -231,10 +231,16 @@ def _launch(selection):
 
 
 def _self_test(selection):
-    """Prints what the API probe resolved and writes it beside the job folder.
-    Run this first on any new Flame version and send me the report."""
+    """The one diagnostic: resolved Flame API, connection to each service,
+    and the export presets. Run it on a new machine or Flame version and
+    attach selftest.txt to a bug report."""
     clip = selection[0] if selection else None
     report = compat.probe(clip)
+    for section in (_connection_report, _presets_report):
+        try:
+            report += "\n\n" + section()
+        except Exception as exc:
+            report += f"\n\n{section.__name__} failed: {exc}"
     if not compat.at_least(*TARGET):
         report += (f"\n\nNOTE: built for Flame {TARGET[0]}.{TARGET[1]}; this "
                    f"reports {'.'.join(map(str, compat.version()))}.")
@@ -252,59 +258,7 @@ def _self_test(selection):
         pass                 # the report is already printed and on disk
 
 
-def _preset_report() -> str:
-    """What the preset's own name/path patterns are, and whether they had to
-    be flattened. Flame builds directories from these, and the resulting
-    modal was blocking exports."""
-    preset = compat.find_movie_preset()
-    if not preset:
-        return "patterns: no preset\n"
-    lines = [f"          codec = {compat.preset_codec(preset)}"]
-    for tag, text in compat.preset_patterns(preset):
-        lines.append(f"          {tag} = {text}")
-    _, note = compat.sanitised_preset(preset)
-    return ("patterns:\n" + "\n".join(lines) + "\n" if lines
-            else "patterns: none found\n") + f"flatten : {note}\n"
-
-
-def _test_export(selection):
-    """Export the selection and stop. No upload, no key, no service — so a
-    Flame-side failure can never be mistaken for an API one again."""
-    clip = selection[0]
-    cfg = config.load()
-    job = config.job_dir(cfg, "export_test_" + time.strftime("%H%M%S"))
-    try:
-        combo = {}
-        path = compat.export_clip(
-            clip, str(job), remembered=cfg.get("export_combo") or None,
-            on_success=lambda c, pr: combo.update(used=c, preset=pr))
-        size = pathlib.Path(path).stat().st_size / 1e6
-        try:
-            flags = compat._configure_exporter(flame.PyExporter())
-        except Exception:
-            flags = []
-        msg = (f"Export OK\n\nbuild : {compat.BUILD}\n"
-               f"source: {type(clip).__name__}\n"
-               f"preset: {combo.get('preset', compat.find_movie_preset())}\n"
-               f"flags : {', '.join(flags) or 'none applied'}\n"
-               f"combo : {combo.get('used', '?')}\n"
-               f"folder: {job}\n"
-               + _preset_report() +
-               f"wrote : {path}\n        {size:.1f} MB")
-        if combo.get("used"):
-            cfg["export_combo"] = combo["used"]
-            if combo.get("preset"):
-                cfg["export_preset"] = combo["preset"]
-            config.save(cfg)       # one export call next time, one less modal
-    except Exception as exc:
-        msg = (f"Export FAILED\n\nbuild : {compat.BUILD}\n"
-               f"source: {type(clip).__name__}\n\n{exc}")
-    print(msg)
-    (job / "export_test.txt").write_text(msg)
-    _dialog().show_report(msg)
-
-
-def _test_connection(_selection):
+def _connection_report() -> str:
     """Reach the services over TLS and stop. No clip, no export, no upload —
     isolates certificate problems from everything else."""
     try:
@@ -312,10 +266,10 @@ def _test_connection(_selection):
     except ImportError:
         import net
 
-    lines = ["Connection test", "=" * 46,
-             f"build     : {compat.BUILD}",
-             f"CA bundle : {net.ca_source()}", ""]
+    lines = ["Connection", "-" * 46,
+             f"CA bundle : {net.ca_source()}"]
     for label, url in (
+            ("Venice  ", "https://api.venice.ai/api/v1/models?type=video"),
             ("Google  ", "https://generativelanguage.googleapis.com/v1beta/models"),
             ("Runway  ", "https://api.dev.runwayml.com/v1"),
             ("GitHub  ", "https://api.github.com")):
@@ -336,35 +290,23 @@ def _test_connection(_selection):
                   "If this machine is behind TLS-inspecting VPN software, put",
                   "its root certificate in a .pem and set 'ca_bundle' in",
                   "~/.config/flame-io-gen/config.json (or Settings...)."]
-    report = "\n".join(lines)
-    print(report)
-    _dialog().show_report(report)
+    return "\n".join(lines)
 
 
-def _list_presets(_selection):
+def _presets_report() -> str:
     """Every export preset considered, best first, with the codec and profile
     each one resolves to. Pin one in Settings if the automatic choice is
     wrong for this plate's frame rate."""
     ranked = compat.rank_presets(40)
-    lines = ["Export presets considered", "=" * 58,
-             f"build  : {compat.BUILD}",
-             f"flame  : {'.'.join(map(str, compat.version()))}",
-             f"pinned : {config.load().get('export_preset') or '(none)'}", ""]
+    lines = ["Export presets, best first", "-" * 46,
+             f"pinned : {config.load().get('export_preset') or '(none)'}"]
     if not ranked:
         lines.append("None found under the preset roots.")
     for score, path in ranked:
         lines.append(f"[{score:>5}] {os.path.basename(path)}")
         lines.append(f"         {compat.preset_codec(path)}")
         lines.append(f"         {path}")
-    report = "\n".join(lines)
-    print(report)
-    try:
-        out = pathlib.Path(config.load()["work_dir"]) / "export_presets.txt"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(report)
-    except Exception:
-        pass
-    _dialog().show_report(report)
+    return "\n".join(lines)
 
 
 def _latest_result():
@@ -385,6 +327,25 @@ def _latest_result():
     return max(found, key=lambda f: f.stat().st_mtime) if found else None
 
 
+def _rename_legacy(result):
+    """A result saved as result.mp4 by an earlier build gets the standard
+    name on disk: <original>_ai-gen_<yymmdd_hhmm>, original being the plate
+    exported into the same folder."""
+    job = result.parent
+    plates = [f for f in job.iterdir()
+              if f.suffix.lower() in (".mp4", ".mov") and f != result
+              and not f.stem.startswith(("result", "venice_result"))
+              and not f.stem.endswith("_flame")]
+    origin = plates[0] if plates else job
+    when = time.strftime("%y%m%d_%H%M", time.localtime(result.stat().st_mtime))
+    target = job / config.result_name(origin, when, result.suffix)
+    try:
+        result.rename(target)
+        return target
+    except OSError:
+        return result
+
+
 def _import_last(_selection):
     """Import the newest result again. Costs nothing — no upload, no
     generation — so the import step can be fixed or retried on a file that
@@ -398,8 +359,9 @@ def _import_last(_selection):
         _dialog().show_report("No finished result found under\n"
                               f"{config.load()['work_dir']}")
         return
-    label = latest.stem if config.TAG in latest.stem else "ai_" + latest.parent.name
-    ok, message = compat.import_result(str(latest), label)
+    if config.TAG not in latest.stem:
+        latest = _rename_legacy(latest)
+    ok, message = compat.import_result(str(latest), latest.stem)
     report = (f"Import last result\n{'=' * 50}\n"
               f"build : {compat.BUILD}\n"
               f"file  : {latest}\n"
@@ -452,33 +414,16 @@ def _guard(fn):
 # built from it, and the tests assert every entry here is reachable.
 #   (label, handler name, visibility, submenu)
 _MENU = (
-    ("Edit with AI...",      "_launch",          "_is_clip", None),
-    ("Import Last Result",   "_import_last",     "_always",  None),
-    ("Test Export Only",     "_test_export",     "_is_clip", "Testing"),
-    ("Test Connection",      "_test_connection", "_always",  "Testing"),
-    ("List Export Presets",  "_list_presets",    "_always",  "Testing"),
-    ("Run Self Test",        "_self_test",       "_always",  "Testing"),
+    ("Edit with AI...",      "_launch",          "_is_clip"),
+    ("Import Last Result",   "_import_last",     "_always"),
+    ("Run Self Test",        "_self_test",       "_always"),
 )
 
 
 def menu():
-    """One AI group: the real action first, the testing ones after it.
-
-    Flame 2023.2+ is documented to place an action inside a submenu via a
-    "hierarchy" key, but this Flame ignores it and lists everything flat, so
-    the submenu is a nicety rather than something to rely on.
-    """
-    actions = []
-    for order, (label, handler, visible, submenu) in enumerate(_MENU, start=1):
-        entry = {
-            "name": label,
-            "order": order,
-            "isVisible": globals()[visible],
-            "execute": _guard(globals()[handler]),
-        }
-        if submenu:
-            entry["hierarchy"] = [submenu]
-        actions.append(entry)
-    return [{"name": "AI", "actions": actions}]
-
-
+    """One flat AI group, generated from _MENU so no action can be written
+    and then left out of the menu."""
+    return [{"name": "AI", "actions": [
+        {"name": label, "order": order, "isVisible": globals()[visible],
+         "execute": _guard(globals()[handler])}
+        for order, (label, handler, visible) in enumerate(_MENU, start=1)]}]

@@ -75,12 +75,10 @@ A codec rejection is not a problem with the source object, so `export_clip`
 moves to the next preset instead of retrying the same one with other source
 and call forms — each retry only raises another modal.
 
-A preset also carries its own name and path patterns, which Flame expands
-into subdirectories under the output folder. When it cannot create one it
-raises a modal that blocks the export until someone clicks it, once per
-export call. `compat.sanitised_preset` writes a flattened copy to
-`~/.config/flame-io-gen/presets/` — name patterns reduced to their last
-component, path patterns emptied. The original on disk is never touched.
+Presets are read-only to this code. The encoder profile is reached through
+the preset's `rootPath`/`pathSuffix`; rewriting those to "flatten" the output
+path produced empty exports. Flame may still show a "Directory Creation
+Failed" alert before an export; Continue lets it through.
 
 ## Don't fight the presets — normalise afterwards
 

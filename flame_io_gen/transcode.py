@@ -100,7 +100,7 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
             "presets refuse the plate's frame rate.\n\n"
             "Without admin rights: shorten the range, pick a lower Output "
             "resolution, or pin a working H.264 preset in Settings — "
-            "AI > Testing > List Export Presets shows which are available.")
+            "AI > Run Self Test shows which are available.")
 
     cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), "-an"]
     height = target_height(resolution, source_height)

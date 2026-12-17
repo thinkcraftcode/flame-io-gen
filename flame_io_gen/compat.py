@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "4cd51ad (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "7bdae41 (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -549,7 +549,7 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
         "tried:\n" + "\n".join(attempts) +
         "\n\nIf every preset reports an unsupported frame rate, this plate's "
         "rate is outside what any installed H.264 profile accepts. Run "
-        "AI > Testing > List Export Presets and pin a working one in "
+        "AI > Run Self Test and pin a working one in "
         "Settings.")
 
 
@@ -843,38 +843,6 @@ def import_to_batch(path: str, label: str, on_done=None) -> None:
     on_main_thread(_do)
 
 
-# --- menu syntax ----------------------------------------------------------
-# Autodesk's submenu syntax is not in any page that can be read from outside
-# a Flame install, but Flame ships the canonical example on disk. Rather than
-# guess the key name, read it from the machine that knows.
-_MENU_DOCS = ("custom_actions_hook.py", "custom_menu_structure.py")
-
-
-def menu_syntax_hints(max_lines: int = 14) -> list[str]:
-    hits: list[str] = []
-    roots = ["/opt/Autodesk"]
-    for root in roots:
-        if not os.path.isdir(root):
-            continue
-        for doc in _MENU_DOCS:
-            for path in glob.glob(os.path.join(root, "**", doc),
-                                  recursive=True)[:4]:
-                try:
-                    with open(path, "r", errors="replace") as fh:
-                        for n, line in enumerate(fh, 1):
-                            low = line.lower()
-                            if ("hierarchy" in low or "submenu" in low
-                                    or '"order"' in low or "'order'" in low):
-                                hits.append(f"{os.path.basename(path)}:{n}: "
-                                            + line.strip()[:120])
-                                if len(hits) >= max_lines:
-                                    return hits
-                except Exception:
-                    continue
-    return hits
-
-
-# --- self test -----------------------------------------------------------
 def probe(clip=None) -> str:
     """Human-readable report of what resolved on this machine."""
     lines = ["flame-io-gen self test", "=" * 48]
@@ -901,13 +869,6 @@ def probe(clip=None) -> str:
         lines.append(f"CA bundle          : {net.ca_source()}")
     except Exception as exc:
         lines.append(f"CA bundle          : unresolved ({exc})")
-
-    hints = menu_syntax_hints()
-    if hints:
-        lines.append("menu syntax (from Flame's own example files):")
-        lines += [f"  {h}" for h in hints]
-    else:
-        lines.append("menu syntax     : no example files found under /opt/Autodesk")
 
     try:
         try:
