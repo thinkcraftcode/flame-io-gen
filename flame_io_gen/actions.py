@@ -131,9 +131,14 @@ def _test_export(selection):
     try:
         path = compat.export_clip(clip, str(job))
         size = pathlib.Path(path).stat().st_size / 1e6
+        try:
+            flags = compat._configure_exporter(flame.PyExporter())
+        except Exception:
+            flags = []
         msg = (f"Export OK\n\nbuild : {compat.BUILD}\n"
                f"source: {type(clip).__name__}\n"
                f"preset: {compat.find_movie_preset()}\n"
+               f"flags : {', '.join(flags) or 'none applied'}\n"
                f"wrote : {path}\n        {size:.1f} MB")
     except Exception as exc:
         msg = (f"Export FAILED\n\nbuild : {compat.BUILD}\n"

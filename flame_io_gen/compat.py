@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, traceback
 
-BUILD = "84987c4 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "ebd0125 (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -237,6 +237,39 @@ def exportable_sources(clip) -> list:
     return uniq
 
 
+# Flame's exporter pops modal dialogs ("Directory Creation Failed",
+# overwrite warnings) that block a background job and alarm the artist. The
+# attribute names differ between releases, so set whatever exists.
+_EXPORTER_FLAGS = {
+    "foreground": True,
+    "warn_on_overwrite": False,
+    "warn_on_directory_creation": False,
+    "use_top_video_track": True,
+}
+
+
+def _configure_exporter(exporter) -> list[str]:
+    applied = []
+    for name, value in _EXPORTER_FLAGS.items():
+        if not hasattr(exporter, name):
+            continue
+        try:
+            setattr(exporter, name, value)
+            applied.append(name)
+        except Exception:
+            continue
+    return applied
+
+
+def exporter_attributes() -> list[str]:
+    """Public attribute names on PyExporter, for the self test — the names
+    are undocumented and move between releases."""
+    try:
+        return sorted(a for a in dir(flame.PyExporter()) if not a.startswith("_"))
+    except Exception:
+        return []
+
+
 def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
 
@@ -251,16 +284,15 @@ def export_clip(clip, out_dir: str, preset: str | None = None) -> str:
             "the report — the preset folder layout differs on this machine.")
 
     os.makedirs(out_dir, exist_ok=True)
+    if not os.path.isdir(out_dir):
+        raise RuntimeError(f"Could not create the export folder: {out_dir}")
     attempts: list[str] = []
 
     for source in exportable_sources(clip):
         kind = type(source).__name__
         for wrap, label in ((lambda c: c, "single"), (lambda c: [c], "list")):
             exporter = flame.PyExporter()
-            try:
-                exporter.foreground = True
-            except Exception:
-                pass
+            _configure_exporter(exporter)
             try:
                 exporter.export(wrap(source), preset, out_dir)
             except Exception as exc:
@@ -376,6 +408,10 @@ def probe(clip=None) -> str:
     batch = getattr(flame, "batch", None)
     lines.append(f"batch.import_clip  : "
                  f"{'yes' if callable(getattr(batch, 'import_clip', None)) else 'MISSING'}")
+
+    attrs = exporter_attributes()
+    if attrs:
+        lines.append("PyExporter attrs   : " + ", ".join(attrs))
 
     preset = find_movie_preset()
     lines.append(f"H.264 preset       : {preset or 'NOT FOUND'}")
