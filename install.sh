@@ -13,21 +13,16 @@ PKG="flame_io_gen"
 REPO="https://github.com/thinkcraftcode/flame-io-gen"
 BRANCH="${BRANCH:-main}"
 
-# --- find Flame's user python folder ----------------------------------------
-# Linux:  /opt/Autodesk/user/<user>/python
-# macOS:  /Applications/Autodesk/flame_<ver>/... is admin-owned, so we use the
-#         per-user shared folder instead and point Flame at it via the env var.
+# --- find Flame's python hook folder -----------------------------------------
+# Same layout on both platforms: Flame Family installs under /opt/Autodesk on
+# macOS as well as Linux. /opt/Autodesk/shared/python is user-writable on a
+# normal install, so no sudo is needed; it is read for every installed version.
+# A per-user folder wins if this box has one.
 case "$(uname -s)" in
-  Linux)
+  Linux|Darwin)
     CANDIDATES=(
       "/opt/Autodesk/user/${USER}/python"
       "/opt/Autodesk/shared/python"
-    )
-    ;;
-  Darwin)
-    CANDIDATES=(
-      "${HOME}/Library/Preferences/Autodesk/flame/python"
-      "/Users/Shared/Autodesk/python"
     )
     ;;
   *) echo "Unsupported OS: $(uname -s)" >&2; exit 1 ;;

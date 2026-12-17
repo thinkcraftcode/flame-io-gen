@@ -10,6 +10,11 @@ export and clip APIs. Expect to fix a few of those on first run.
 
 Built for Flame 2027, with a 2026 fallback. Linux and macOS.
 
+**Install target, verified on macOS:** `/opt/Autodesk/shared/python`. Flame
+Family installs under `/opt/Autodesk` on macOS as well as Linux, and that
+folder is user-writable on a normal install, so no sudo is needed. It is read
+for every installed Flame version.
+
 ## Install (no admin rights)
 
 ```bash
@@ -103,6 +108,7 @@ automatically.
 
 ## Roadmap
 
+- [x] Confirm a no-admin install target on macOS (`/opt/Autodesk/shared/python`)
 - [ ] First successful round-trip in Flame (Google, short clip)
 - [ ] Verify the Omni edit request/response shape against Google's docs
 - [ ] Verify Flame 2027 export preset path and `PyClipNode` attribute names
