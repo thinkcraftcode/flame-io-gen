@@ -213,6 +213,21 @@ So the split is:
 through `schedule_idle_event`. The test suite asserts the split statically,
 so it cannot quietly regress.
 
+## Flame's "Directory Creation Failed" modal
+
+A Flame export preset carries its own name and path patterns, and Flame
+expands them into subdirectories under the export folder. When it cannot
+create one it raises a modal that blocks the export until someone clicks it —
+which defeats the whole point of a job that runs while the artist works, and
+it fires once per export call.
+
+So `compat.sanitised_preset` reads the chosen preset, and if any pattern
+contains directory components it writes a flattened copy to
+`~/.config/flame-io-gen/presets/` — name patterns reduced to their last
+component, path patterns emptied — and exports with that. The original
+preset on disk is never modified, and the unflattened one remains as a
+fallback. **Test Export Only** prints the patterns it found and what it did.
+
 ## Where output goes
 
 `~/Documents/flame-io-gen/<timestamp>/` — the exported plate, the result, and

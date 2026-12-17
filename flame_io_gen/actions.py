@@ -151,6 +151,21 @@ def _self_test(selection):
         pass                 # the report is already printed and on disk
 
 
+def _preset_report() -> str:
+    """What the preset's own name/path patterns are, and whether they had to
+    be flattened. Flame builds directories from these, and the resulting
+    modal was blocking exports."""
+    preset = compat.find_movie_preset()
+    if not preset:
+        return "patterns: no preset\n"
+    lines = []
+    for tag, text in compat.preset_patterns(preset):
+        lines.append(f"          {tag} = {text}")
+    _, note = compat.sanitised_preset(preset)
+    return ("patterns:\n" + "\n".join(lines) + "\n" if lines
+            else "patterns: none found\n") + f"flatten : {note}\n"
+
+
 def _test_export(selection):
     """Export the selection and stop. No upload, no key, no service — so a
     Flame-side failure can never be mistaken for an API one again."""
@@ -173,6 +188,7 @@ def _test_export(selection):
                f"flags : {', '.join(flags) or 'none applied'}\n"
                f"combo : {combo.get('used', '?')}\n"
                f"folder: {job}\n"
+               + _preset_report() +
                f"wrote : {path}\n        {size:.1f} MB")
         if combo.get("used") and cfg.get("export_combo") != combo["used"]:
             cfg["export_combo"] = combo["used"]

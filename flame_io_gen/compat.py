@@ -14,9 +14,9 @@ Rule for anything added here: never raise into Flame's UI thread. A hook that
 throws on load can get the whole package ignored.
 """
 from __future__ import annotations
-import os, glob, threading, traceback
+import os, glob, pathlib, threading, traceback
 
-BUILD = "7d295fe (2026-12-16)"          # replaced at commit time; see tools/stamp.py
+BUILD = "3b8e8bf (2026-12-16)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -285,6 +285,71 @@ def exporter_attributes() -> list[str]:
         return []
 
 
+# --- preset introspection and repair --------------------------------------
+# Flame expands a name pattern from inside the preset XML. When that pattern
+# contains directory components, Flame tries to create them under the export
+# folder and, when it cannot, raises a modal "Directory Creation Failed" that
+# blocks the export until someone clicks it — fatal for an unattended job.
+# So: read the pattern, and if it builds directories, use a flattened copy.
+_PATTERN_HINTS = ("namepattern", "pathpattern", "destination", "nameprefix",
+                  "pattern", "path", "filename", "name")
+_SANITISED_DIR = pathlib.Path.home() / ".config" / "flame-io-gen" / "presets"
+
+
+def preset_patterns(path: str) -> list[tuple[str, str]]:
+    """(tag, text) for every element in the preset that looks like a name or
+    path pattern. Used by the export test; nothing depends on the exact tags."""
+    import xml.etree.ElementTree as ET
+    out = []
+    try:
+        root = ET.parse(path).getroot()
+    except Exception:
+        return out
+    for el in root.iter():
+        text = (el.text or "").strip()
+        if not text or len(text) > 300:
+            continue
+        if any(h in el.tag.lower() for h in _PATTERN_HINTS):
+            out.append((el.tag, text))
+    return out
+
+
+def sanitised_preset(path: str) -> tuple[str, str]:
+    """(preset_to_use, note). Returns a flattened copy when the original's
+    name pattern would make Flame create directories, else the original."""
+    import xml.etree.ElementTree as ET
+    try:
+        tree = ET.parse(path)
+    except Exception as exc:
+        return path, f"unparsed ({exc})"
+
+    changed = []
+    for el in tree.getroot().iter():
+        text = (el.text or "").strip()
+        if not text or "/" not in text:
+            continue
+        if not any(h in el.tag.lower() for h in _PATTERN_HINTS):
+            continue
+        tag = el.tag.lower()
+        if any(h in tag for h in ("path", "destination", "dir", "folder")):
+            flat = ""              # a directory pattern: no subfolders at all
+        else:
+            flat = text.rsplit("/", 1)[-1].strip() or "<name>"
+        el.text = flat
+        changed.append(f"{el.tag}: {text!r} -> {flat!r}")
+
+    if not changed:
+        return path, "no directory components in the pattern"
+
+    try:
+        _SANITISED_DIR.mkdir(parents=True, exist_ok=True)
+        dest = _SANITISED_DIR / os.path.basename(path)
+        tree.write(str(dest), encoding="utf-8", xml_declaration=True)
+        return str(dest), "flattened " + "; ".join(changed)
+    except Exception as exc:
+        return path, f"could not write a flattened copy ({exc})"
+
+
 def export_clip(clip, out_dir: str, preset: str | None = None,
                 remembered: str | None = None, on_success=None) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
@@ -314,6 +379,9 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
     if not os.path.isdir(out_dir):
         raise RuntimeError(f"Could not create the export folder: {out_dir}")
 
+    flat, note = sanitised_preset(preset)
+    presets = [flat] if flat == preset else [flat, preset]
+
     wraps = {"single": lambda c: c, "list": lambda c: [c]}
     combos = [(src_label, src, w_label)
               for src_label, src in exportable_sources(clip)
@@ -326,28 +394,32 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
         combos.sort(key=lambda c: f"{c[0]}|{c[2]}" != remembered)
 
     attempts: list[str] = []
-    for src_label, source, w_label in combos:
-        kind = type(source).__name__
-        exporter = flame.PyExporter()
-        _configure_exporter(exporter)
-        try:
-            exporter.export(wraps[w_label](source), preset, out_dir)
-        except Exception as exc:
-            attempts.append(f"  {src_label} ({kind}) as {w_label}: {exc}")
-            continue
+    for use_preset in presets:
+        tag = "flattened" if use_preset != preset else "original"
+        for src_label, source, w_label in combos:
+            kind = type(source).__name__
+            exporter = flame.PyExporter()
+            _configure_exporter(exporter)
+            try:
+                exporter.export(wraps[w_label](source), use_preset, out_dir)
+            except Exception as exc:
+                attempts.append(
+                    f"  [{tag}] {src_label} ({kind}) as {w_label}: {exc}")
+                continue
 
-        written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
-                   for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
-        if written:
-            if on_success:
-                on_success(f"{src_label}|{w_label}")
-            return max(written, key=os.path.getmtime)
-        attempts.append(f"  {src_label} ({kind}) as {w_label}: "
-                        "returned, but wrote no movie")
+            written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
+                       for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
+            if written:
+                if on_success:
+                    on_success(f"{src_label}|{w_label}")
+                return max(written, key=os.path.getmtime)
+            attempts.append(f"  [{tag}] {src_label} ({kind}) as {w_label}: "
+                            "returned, but wrote no movie")
 
     raise RuntimeError(
         "Flame would not export this selection.\n"
         f"preset: {preset}\n"
+        f"pattern: {note}\n"
         f"flame : {'.'.join(map(str, version()))}\n"
         "tried:\n" + "\n".join(attempts) +
         "\nIf every line says 'Wrong input type', the preset is probably from "

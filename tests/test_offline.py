@@ -114,6 +114,34 @@ check("every candidate is labelled for the cache",
 check("plain clip yields just itself",
       len(compat.exportable_sources(types.SimpleNamespace(name="c"))) == 1)
 
+print("\npreset pattern flattening — the source of Flame's modal")
+import tempfile as _tf2, os as _os2
+_x = """<?xml version='1.0'?><preset><name>QuickTime (H.264)</name>
+<namePattern>&lt;name&gt;/&lt;version&gt;/&lt;name&gt;</namePattern>
+<pathPattern>&lt;project&gt;/&lt;shot&gt;</pathPattern>
+<codec>H.264</codec></preset>"""
+_d = _tf2.mkdtemp(); _p = _os2.path.join(_d, "p.xml"); open(_p, "w").write(_x)
+pats = dict(compat.preset_patterns(_p))
+check("name pattern is found", "namePattern" in pats, str(sorted(pats)))
+check("path pattern is found", "pathPattern" in pats)
+out, note = compat.sanitised_preset(_p)
+check("a flattened copy is written", out != _p)
+body = open(out).read()
+check("no directory components remain in the name pattern",
+      "<name>/<version>" not in body)
+check("the path pattern is emptied, not just shortened",
+      "<shot>" not in body and "<project>" not in body, body)
+check("the original preset on disk is never modified",
+      dict(compat.preset_patterns(_p))["namePattern"] == "<name>/<version>/<name>")
+_clean = _os2.path.join(_d, "clean.xml")
+open(_clean, "w").write("<?xml version='1.0'?><preset>"
+                        "<namePattern>&lt;name&gt;</namePattern></preset>")
+check("a preset with no directory components is used as-is",
+      compat.sanitised_preset(_clean)[0] == _clean)
+check("an unreadable preset falls back to itself",
+      compat.sanitised_preset(_os2.path.join(_d, "missing.xml"))[0]
+      .endswith("missing.xml"))
+
 print("\nexport output folder")
 import tempfile as _tf
 with _tf.TemporaryDirectory() as _td:
