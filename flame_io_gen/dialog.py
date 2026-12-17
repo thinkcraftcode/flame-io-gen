@@ -201,6 +201,11 @@ def build_report(text):
     """The report window, not yet shown. Split out from show_report so tests
     can build it without blocking on a modal exec()."""
     d = QtWidgets.QDialog()
+    try:   # let Qt free it rather than leaving it for interpreter shutdown
+        d.setAttribute(_enum(QtCore.Qt, "WidgetAttribute",
+                             "WA_DeleteOnClose"), True)
+    except Exception:
+        pass
     d.setWindowTitle("flame-io-gen self test")
     d.resize(640, 480)
     lay = QtWidgets.QVBoxLayout(d)

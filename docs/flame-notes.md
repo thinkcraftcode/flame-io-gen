@@ -51,6 +51,13 @@ frame rate and resolution for selected codec and profile". 23.976 passes,
 which makes the failure look intermittent. Blu-ray and XDCAM profiles are
 penalised for the same reason.
 
+**A file on disk is not a successful export.** Flame can fail an export and
+still leave a stub behind. `compat.playable` requires a non-trivial size and
+an MP4/QuickTime header, and `export_clip` only considers files that the
+current attempt created — otherwise a leftover from a previous attempt counts
+as success, a broken clip is uploaded, and the service answers with an error
+about its own request, pointing the investigation at the wrong system.
+
 A codec rejection is not a problem with the source object, so `export_clip`
 moves to the next preset instead of retrying the same one with other source
 and call forms — each retry only raises another modal.

@@ -178,6 +178,36 @@ check("an unreadable preset falls back to itself",
       compat.sanitised_preset(_os2.path.join(_d, "missing.xml"))[0]
       .endswith("missing.xml"))
 
+print("\na stub file is not a successful export")
+import tempfile as _tfe, os as _ose
+_ed = _tfe.mkdtemp()
+_empty = _ose.path.join(_ed, "empty.mov"); open(_empty, "wb").close()
+_stub = _ose.path.join(_ed, "stub.mov"); open(_stub, "wb").write(b"x" * 100)
+_junk = _ose.path.join(_ed, "junk.mov"); open(_junk, "wb").write(b"y" * 9000)
+_real = _ose.path.join(_ed, "real.mov")
+open(_real, "wb").write(b"\x00\x00\x00\x20ftypqt  " + b"z" * 9000)
+
+check("a zero-byte file is rejected", compat.playable(_empty)[0] is False)
+check("a tiny file is rejected", compat.playable(_stub)[0] is False)
+check("a large file with no movie header is rejected",
+      compat.playable(_junk)[0] is False, compat.playable(_junk)[1])
+check("a real movie passes", compat.playable(_real)[0] is True,
+      compat.playable(_real)[1])
+check("the reason is reported", "bytes" in compat.playable(_stub)[1])
+
+print("\nlimits panel tolerates any resolution label")
+spec = {"max_seconds": 10, "fps": None, "resolutions": ["480p"]}
+for label in ("480p", "540p", "2160p", "4k", "source", "weird-label", ""):
+    try:
+        rows = models.preflight(1920, 1080, 24.0, 48, spec, label)
+        ok = len(rows) == 3
+    except Exception as exc:
+        ok = False
+        rows = exc
+    check(f"resolution {label!r} does not raise", ok, str(rows))
+check("a model with no fps cap does not flag the frame rate",
+      models.preflight(1920, 1080, 23.976, 48, spec, "1080p")[1][3] is False)
+
 print("\nexport output folder")
 import tempfile as _tf
 with _tf.TemporaryDirectory() as _td:

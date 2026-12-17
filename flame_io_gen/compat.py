@@ -16,7 +16,7 @@ throws on load can get the whole package ignored.
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "f79b5ca (2026-12-17)"          # replaced at commit time; see tools/stamp.py
+BUILD = "a21aabe (2026-12-17)"          # replaced at commit time; see tools/stamp.py
 
 try:
     import flame
@@ -398,6 +398,39 @@ def sanitised_preset(path: str) -> tuple[str, str]:
         return path, f"could not write a flattened copy ({exc})"
 
 
+_MOVIE_EXTS = ("mov", "mp4", "m4v", "MOV", "MP4", "M4V")
+_MIN_MOVIE_BYTES = 4096
+
+
+def _movies_in(out_dir: str) -> set[str]:
+    return {p for ext in _MOVIE_EXTS
+            for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))}
+
+
+def playable(path: str) -> tuple[bool, str]:
+    """Whether a file Flame left behind is actually a usable movie.
+
+    Flame can fail an export and still leave a stub on disk. Treating the
+    file's existence as success meant a broken clip was uploaded to the
+    service, which then rejected it with an error about its own request —
+    sending the investigation to the wrong system entirely.
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return False, str(exc)
+    if size < _MIN_MOVIE_BYTES:
+        return False, f"only {size} bytes"
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(64)
+    except OSError as exc:
+        return False, str(exc)
+    if b"ftyp" not in head and b"moov" not in head:
+        return False, "no MP4/QuickTime header"
+    return True, f"{size / 1e6:.1f} MB"
+
+
 def export_clip(clip, out_dir: str, preset: str | None = None,
                 remembered: str | None = None, on_success=None) -> str:
     """Export one clip to out_dir as a movie. Returns the written file path.
@@ -446,28 +479,41 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
         tag = "flattened" if use_preset != preset else "original"
         for src_label, source, w_label in combos:
             kind = type(source).__name__
+            before = _movies_in(out_dir)      # only judge files this attempt made
             exporter = flame.PyExporter()
             _configure_exporter(exporter)
+            failed = None
             try:
                 exporter.export(wraps[w_label](source), use_preset, out_dir)
             except Exception as exc:
-                attempts.append(
-                    f"  [{tag}] {src_label} ({kind}) as {w_label}: {exc}")
-                text = str(exc).lower()
-                if ("unsupported combination" in text
-                        or "cannot export clip" in text):
-                    break          # the preset is wrong, not the source: each
-                                   # retry only raises another modal
-                continue
+                failed = str(exc)
 
-            written = [p for ext in ("mov", "mp4", "m4v", "MOV", "MP4")
-                       for p in glob.glob(os.path.join(out_dir, f"*.{ext}"))]
-            if written:
+            fresh = _movies_in(out_dir) - before
+            good = []
+            for path in fresh:
+                ok, why = playable(path)
+                if ok:
+                    good.append(path)
+                else:
+                    attempts.append(f"  [{tag}] {src_label} ({kind}) as "
+                                    f"{w_label}: wrote an unusable file ({why})")
+
+            if good:
                 if on_success:
                     on_success(f"{src_label}|{w_label}")
-                return max(written, key=os.path.getmtime)
-            attempts.append(f"  [{tag}] {src_label} ({kind}) as {w_label}: "
-                            "returned, but wrote no movie")
+                return max(good, key=os.path.getmtime)
+
+            if failed is not None:
+                attempts.append(
+                    f"  [{tag}] {src_label} ({kind}) as {w_label}: {failed}")
+                low = failed.lower()
+                if ("unsupported combination" in low
+                        or "cannot export clip" in low):
+                    break          # the preset is wrong, not the source: each
+                                   # retry only raises another modal
+            elif not fresh:
+                attempts.append(f"  [{tag}] {src_label} ({kind}) as {w_label}: "
+                                "returned, but wrote no movie")
 
     raise RuntimeError(
         "Flame would not export this selection.\n"

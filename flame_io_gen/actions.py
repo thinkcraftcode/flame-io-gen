@@ -139,6 +139,15 @@ def _launch(selection):
         _dialog().show_report(f"Export failed\n\n{exc}")
         return
 
+    ok, why = compat.playable(src)
+    if not ok:
+        compat.notify(f"Flame: export produced an unusable file ({why})",
+                      "error", 12)
+        _dialog().show_report(
+            f"Export produced an unusable file\n\n{src}\n{why}\n\n"
+            "Nothing was uploaded.")
+        return
+
     # Only the network half runs off-thread.
     threading.Thread(target=_run_job, args=(src, job, opts, cfg),
                      daemon=True).start()

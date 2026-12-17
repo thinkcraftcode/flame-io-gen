@@ -14,7 +14,20 @@ KNOWN = {
         "max_seconds": 10, "fps": 24,
         "resolutions": ["360p", "720p", "1080p", "4k"]},
 }
-RES_H = {"360p": 360, "720p": 720, "1080p": 1080, "4k": 2160}
+RES_H = {"360p": 360, "480p": 480, "540p": 540, "720p": 720, "1080p": 1080,
+         "1440p": 1440, "2160p": 2160, "4k": 2160, "8k": 4320}
+
+
+def _height_of(resolution, fallback: int) -> int:
+    """Venice carries whatever labels each vendor uses, so an unknown one must
+    never take the dialog down — it only drives a highlight."""
+    if not resolution:
+        return fallback
+    key = str(resolution).strip().lower()
+    if key in RES_H:
+        return RES_H[key]
+    digits = "".join(c for c in key if c.isdigit())
+    return int(digits) if digits else fallback
 
 def list_models(api_key):
     if not api_key:
@@ -31,14 +44,20 @@ def list_models(api_key):
     return out or dict(KNOWN)
 
 def preflight(src_w, src_h, src_fps, n_frames, model, resolution):
-    """Return list of (field, sent, returned, changed) rows for the limits panel."""
+    """Rows of (field, sent, returned, changed) for the limits panel."""
+    src_fps = src_fps or 24.0
     secs = n_frames / src_fps
-    out_secs = min(secs, model["max_seconds"])
-    out_h = RES_H[resolution]
+    out_secs = min(secs, model.get("max_seconds") or secs)
+    out_h = _height_of(resolution, src_h)
+
+    out_fps = model.get("fps")
+    fps_text = f"{out_fps}" if out_fps else f"{src_fps:g}"
+    fps_changed = bool(out_fps) and abs(src_fps - out_fps) > 0.01
+
     return [
-        ("Resolution", f"{src_w}x{src_h}", resolution, out_h != src_h),
-        ("Frame rate", f"{src_fps:g}", f"{model['fps']}", abs(src_fps - model["fps"]) > .01),
-        ("Duration", f"{secs:.1f}s", f"{out_secs:.1f}s", out_secs < secs),
+        ("Resolution", f"{src_w}x{src_h}", str(resolution), out_h != src_h),
+        ("Frame rate", f"{src_fps:g}", fps_text, fps_changed),
+        ("Duration", f"{secs:.1f}s", f"{out_secs:.1f}s", out_secs < secs - 0.01),
     ]
 
 
