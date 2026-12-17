@@ -3,11 +3,16 @@ import json, urllib.request
 API = "https://generativelanguage.googleapis.com/v1beta"
 
 # Verify against Google's docs — sources disagree on some numbers.
+# Editing an UPLOADED video is capped at 10 seconds, not the 15 that applies
+# to Omni's own generated clips. Sending more gets the clip trimmed or the
+# request refused, so the limits panel must show 10.
 KNOWN = {
     "gemini-omni-1.2-flash": {"label": "Gemini Omni 1.2 Flash (latest)",
-        "max_seconds": 15, "fps": 24, "resolutions": ["720p", "1080p", "4k"]},
+        "max_seconds": 10, "fps": 24,
+        "resolutions": ["360p", "720p", "1080p", "4k"]},
     "gemini-omni-1.1-flash": {"label": "Gemini Omni 1.1 Flash",
-        "max_seconds": 15, "fps": 24, "resolutions": ["720p", "1080p", "4k"]},
+        "max_seconds": 10, "fps": 24,
+        "resolutions": ["360p", "720p", "1080p", "4k"]},
 }
 RES_H = {"360p": 360, "720p": 720, "1080p": 1080, "4k": 2160}
 

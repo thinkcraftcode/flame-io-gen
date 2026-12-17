@@ -14,14 +14,36 @@ def _req(url, data=None, headers=None, method=None):
         return resp.read()
 
 class Google:
+    """Gemini Omni video editing, via the Interactions API."""
     key_name, label = "google_api_key", "Google Gemini Omni"
-    def list_models(self, key): return G.list_models(key)
-    def run(self, key, model, src, prompt, resolution, say):
-        f = GC.upload(key, src); say("generating")
-        op = GC.start_edit(key, model, f["uri"], prompt, resolution)
-        resp = GC.wait(key, op)
-        return resp["generateVideoResponse"]["generatedSamples"][0]["video"]["uri"], key  # TODO(verify)
-    def download(self, key, uri, dest): return GC.download(key, uri, dest)
+
+    def list_models(self, key):
+        return G.list_models(key)
+
+    def run(self, key, model, src, prompt, resolution, say, w=1920, h=1080,
+            out_format=None):
+        f = GC.upload(key, src)
+        f = GC.wait_until_active(key, f, on_status=say)
+
+        say("generating")
+        aspect = "9:16" if h > w else "16:9"
+        interaction = GC.edit_video(key, model, f["uri"], prompt,
+                                    resolution=resolution, aspect_ratio=aspect)
+
+        uri, data = GC.extract_output(interaction)
+        if not uri and not data:
+            status = interaction.get("status", "unknown")
+            raise RuntimeError(
+                f"No video in the response (status: {status}). "
+                "Uploaded-video editing is unavailable in the EEA, "
+                "Switzerland and the UK.")
+        return (uri or ("b64:" + data)), key
+
+    def download(self, key, uri, dest):
+        if uri.startswith("b64:"):
+            return GC.write_base64(uri[4:], dest)
+        return GC.download(key, uri, dest)
+
 
 class Runway:
     """Runway API. Edits come back at the clip's own resolution, max 1080p, same fps.

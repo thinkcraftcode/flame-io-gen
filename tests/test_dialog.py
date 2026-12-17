@@ -69,6 +69,22 @@ d.res.setCurrentIndex(d.res.findText("1080p"))
 d._refresh()
 check("amber used for a 4K->1080p downscale", "#e8a33d" in d.limits.text())
 
+print("\nsettings dialog")
+sd = dialog.SettingsDialog({"google_api_key": "abc", "runway_api_key": "",
+                            "export_preset": ""})
+check("settings builds", sd is not None)
+check("google key prefilled", sd.google.text() == "abc")
+check("keys masked by default", sd.google.echoMode() == dialog._PASSWORD)
+sd._toggle_echo(True)
+check("show keys unmasks", sd.google.echoMode() != dialog._PASSWORD)
+sd.google.setText(" newkey "); sd.preset.setText("/tmp/p.xml"); sd._save()
+check("save trims the key", sd.cfg["google_api_key"] == "newkey",
+      repr(sd.cfg["google_api_key"]))
+check("save keeps the preset", sd.cfg["export_preset"] == "/tmp/p.xml")
+
+names = [b.text() for b in d.findChildren(QtWidgets.QPushButton)]
+check("Settings button on the main window", "Settings..." in names, str(names))
+
 print("\nself-test report window")
 rep = dialog.build_report("hello")      # built, not exec'd — exec would block
 check("report window builds", rep is not None)

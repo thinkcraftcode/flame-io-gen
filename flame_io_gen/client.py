@@ -1,42 +1,159 @@
-"""Gemini Omni client — stdlib only, so nothing installs into Flame's Python.
-TODO(verify): request/response shape of the Interactions API for video edit.
-The upload + long-running-operation pattern below is Google's standard one."""
-import json, time, urllib.request, pathlib
+"""Google Gemini Omni client — the Interactions API.
+
+Verified against https://aistudio.google.com/docs/omni (Dec 2026).
+
+Shape that matters, because the obvious guess is wrong: video editing does NOT
+use models/{id}:predictLongRunning with instances/parameters. That endpoint
+answers "Wrong input type. Check values property for help." It is
+
+    POST /v1beta/interactions
+    {"model": ..., "input": [{"type":"video","uri":...},
+                             {"type":"text","text":...}],
+     "response_format": {"type":"video", "delivery":"uri"}}
+
+and the result comes back in steps[] -> type "model_output" -> a content item
+of type "video" carrying either base64 "data" or a "uri".
+
+Stdlib only, so nothing is installed into Flame's Python.
+"""
+from __future__ import annotations
+import base64
+import json
+import pathlib
+import time
+import urllib.error
+import urllib.request
+
 API = "https://generativelanguage.googleapis.com"
+UPLOAD_TIMEOUT = 600
+EDIT_TIMEOUT = 900          # an edit runs synchronously and can take minutes
 
-def _req(url, data=None, headers=None, method=None):
-    r = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with urllib.request.urlopen(r, timeout=300) as resp:
-        return resp.read(), resp.headers
 
-def upload(api_key, path):
-    p = pathlib.Path(path); size = p.stat().st_size
-    _, h = _req(f"{API}/upload/v1beta/files?key={api_key}", json.dumps({"file": {"display_name": p.name}}).encode(),
-        {"X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+def _request(url, data=None, headers=None, method=None, timeout=300):
+    req = urllib.request.Request(url, data=data, headers=headers or {},
+                                 method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(), resp.headers
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        try:                                   # surface Google's own message
+            msg = json.loads(body)["error"]["message"]
+        except Exception:
+            msg = body[:500]
+        raise RuntimeError(f"HTTP {exc.code}: {msg}") from None
+
+
+# --- Files API ------------------------------------------------------------
+def upload(api_key: str, path) -> dict:
+    """Resumable upload. Returns the file resource, including uri and state."""
+    p = pathlib.Path(path)
+    size = p.stat().st_size
+
+    _, head = _request(
+        f"{API}/upload/v1beta/files?key={api_key}",
+        json.dumps({"file": {"display_name": p.name}}).encode(),
+        {"X-Goog-Upload-Protocol": "resumable",
+         "X-Goog-Upload-Command": "start",
          "X-Goog-Upload-Header-Content-Length": str(size),
-         "X-Goog-Upload-Header-Content-Type": "video/mp4", "Content-Type": "application/json"})
-    body, _ = _req(h["X-Goog-Upload-URL"], p.read_bytes(),
-        {"X-Goog-Upload-Command": "upload, finalize", "X-Goog-Upload-Offset": "0"})
+         "X-Goog-Upload-Header-Content-Type": "video/mp4",
+         "Content-Type": "application/json"},
+        timeout=60)
+
+    location = head.get("X-Goog-Upload-URL")
+    if not location:
+        raise RuntimeError("Files API did not return an upload URL")
+
+    body, _ = _request(location, p.read_bytes(),
+                       {"X-Goog-Upload-Command": "upload, finalize",
+                        "X-Goog-Upload-Offset": "0"},
+                       timeout=UPLOAD_TIMEOUT)
     return json.loads(body)["file"]
 
-def start_edit(api_key, model, file_uri, prompt, resolution):
-    payload = {"instances": [{"prompt": prompt, "video": {"uri": file_uri}}],
-               "parameters": {"resolution": resolution}}
-    body, _ = _req(f"{API}/v1beta/models/{model}:predictLongRunning?key={api_key}",
-                   json.dumps(payload).encode(), {"Content-Type": "application/json"})
-    return json.loads(body)["name"]
 
-def wait(api_key, op_name, on_status=None, poll=10):
-    while True:
-        body, _ = _req(f"{API}/v1beta/{op_name}?key={api_key}")
-        op = json.loads(body)
-        if op.get("done"):
-            if "error" in op: raise RuntimeError(op["error"].get("message", op["error"]))
-            return op["response"]
-        if on_status: on_status("generating")
+def wait_until_active(api_key: str, file_res: dict, on_status=None,
+                      poll: int = 3, limit: int = 300) -> dict:
+    """A freshly uploaded video is PROCESSING; using it before it is ACTIVE
+    fails. The docs' own Python example waits, so we wait too."""
+    name = file_res.get("name", "")
+    deadline = time.time() + limit
+    while file_res.get("state") == "PROCESSING" and time.time() < deadline:
+        if on_status:
+            on_status("processing upload")
         time.sleep(poll)
+        body, _ = _request(f"{API}/v1beta/{name}?key={api_key}", timeout=30)
+        file_res = json.loads(body)
+    if file_res.get("state") == "FAILED":
+        raise RuntimeError("Google could not process the uploaded video")
+    return file_res
 
-def download(api_key, uri, dest):
+
+# --- Interactions API -----------------------------------------------------
+def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
+               resolution: str | None = None, aspect_ratio: str | None = None,
+               timeout: int = EDIT_TIMEOUT) -> dict:
+    """Edit an uploaded video. Returns the interaction JSON."""
+    response_format: dict = {"type": "video", "delivery": "uri"}
+    # Only documented values go in. Sending anything else is what produced
+    # "Wrong input type. Check values property for help."
+    if resolution in ("360p", "720p", "1080p", "4k"):
+        response_format["resolution"] = resolution
+    if aspect_ratio in ("16:9", "9:16"):
+        response_format["aspect_ratio"] = aspect_ratio
+
+    payload = {
+        "model": model,
+        "input": [
+            {"type": "video", "uri": file_uri},
+            {"type": "text", "text": prompt},
+        ],
+        "response_format": response_format,
+    }
+    body, _ = _request(f"{API}/v1beta/interactions",
+                       json.dumps(payload).encode(),
+                       {"x-goog-api-key": api_key,
+                        "Content-Type": "application/json"},
+                       timeout=timeout)
+    return json.loads(body)
+
+
+def extract_output(interaction: dict) -> tuple[str | None, str | None]:
+    """(uri, base64_data) for the produced video. Either may be None."""
+    for step in reversed(interaction.get("steps", []) or []):
+        if step.get("type") != "model_output":
+            continue
+        for item in step.get("content", []) or []:
+            if item.get("type") == "video":
+                return item.get("uri"), item.get("data")
+    return None, None
+
+
+# --- fetching the result --------------------------------------------------
+def download(api_key: str, uri: str, dest) -> pathlib.Path:
+    """Fetch a result URI. Files API URIs need the key and may still be
+    PROCESSING, so wait for ACTIVE before pulling the bytes."""
+    dest = pathlib.Path(dest)
+
+    if uri.startswith(f"{API}/v1beta/files/") or "/files/" in uri:
+        name = "files/" + uri.rstrip("/").split("/files/")[-1].split(":")[0]
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            body, _ = _request(f"{API}/v1beta/{name}?key={api_key}", timeout=30)
+            state = json.loads(body).get("state")
+            if state == "ACTIVE":
+                break
+            if state == "FAILED":
+                raise RuntimeError("Google reported the result file as FAILED")
+            time.sleep(3)
+        uri = f"{API}/v1beta/{name}:download?alt=media"
+
     sep = "&" if "?" in uri else "?"
-    data, _ = _req(f"{uri}{sep}key={api_key}")
-    pathlib.Path(dest).write_bytes(data); return dest
+    data, _ = _request(f"{uri}{sep}key={api_key}", timeout=UPLOAD_TIMEOUT)
+    dest.write_bytes(data)
+    return dest
+
+
+def write_base64(data: str, dest) -> pathlib.Path:
+    dest = pathlib.Path(dest)
+    dest.write_bytes(base64.b64decode(data))
+    return dest

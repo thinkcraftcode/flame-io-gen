@@ -82,11 +82,17 @@ current Batch schematic, named `<service>_<model>_<resolution>`.
 
 | Service | Model | Takes your plate? | Returns |
 |---|---|---|---|
-| Google (default) | Gemini Omni 1.2 / 1.1 Flash | yes, up to 15 s | 720p / 1080p / 4K, 24 fps |
+| Google (default) | Gemini Omni 1.2 / 1.1 Flash | yes, **10 s max** | 360p / 720p / 1080p / 4K, 24 fps |
 | Runway | Gen-4 Aleph | yes, 2–30 s, ≤30 fps | source res capped at 1080p, source fps |
 | Runway | Ruby — SDR to 16-bit HDR | yes, no prompt | EXR sequence, ProRes HDR, or MP4 |
 
 Notes:
+- Omni editing uses the **Interactions API**
+  (`POST /v1beta/interactions`), not `:predictLongRunning`. The latter answers
+  `Wrong input type. Check values property for help.`
+- Uploaded clips for editing are capped at **10 seconds** — the 15 s figure
+  applies to Omni's own generated clips, not yours.
+- Uploaded-video editing is unavailable in the EEA, Switzerland and the UK.
 - Veo is deliberately absent. It generates new shots but cannot edit an
   existing plate, so it does not fit this workflow.
 - Runway clips are sent inline and must be under 16 MB. Keep test ranges short.
@@ -96,8 +102,10 @@ Notes:
 
 ## API keys
 
-First use of a service prompts for its key. Keys are stored per service in
-`~/.config/flame-io-gen/config.json`, mode 600.
+**Settings...** in the Edit with AI window holds both keys and the export
+preset override. First use of a service also prompts, if no key is set.
+
+Keys are stored per service in `~/.config/flame-io-gen/config.json`, mode 600.
 
 For a facility-wide key later, set these in Flame's launch environment — they
 override the personal file with no code change:

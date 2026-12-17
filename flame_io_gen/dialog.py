@@ -22,6 +22,7 @@ _OK       = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Ok")
 _CANCEL   = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Cancel")
 _CLOSE    = _enum(QtWidgets.QDialogButtonBox, "StandardButton", "Close")
 _ACCEPTED = _enum(QtWidgets.QDialog, "DialogCode", "Accepted")
+_ACTIONROLE = _enum(QtWidgets.QDialogButtonBox, "ButtonRole", "ActionRole")
 try:
     from . import models as M
     from . import compat
@@ -60,6 +61,8 @@ class OptionsDialog(QtWidgets.QDialog):
         self.limits = QtWidgets.QLabel(); self.limits.setTextFormat(_RICHTEXT); L.addRow("Limits", self.limits)
         bb = QtWidgets.QDialogButtonBox(_OK | _CANCEL)
         bb.button(_OK).setText("Send")
+        gear = bb.addButton("Settings...", _ACTIONROLE)
+        gear.clicked.connect(self._settings)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject); L.addRow(bb)
         self.service.currentIndexChanged.connect(self._service_changed)
         self.model.currentIndexChanged.connect(self._model_changed)
@@ -103,6 +106,17 @@ class OptionsDialog(QtWidgets.QDialog):
             html += f"<tr><td>{f}</td><td>{a}</td><td style='color:{c}'><b>{b}</b></td></tr>"
         self.limits.setText(html + "</table>")
 
+    def _settings(self):
+        """API keys, without leaving the window."""
+        try:
+            from . import config
+        except ImportError:
+            import config
+        if SettingsDialog(self.cfg).exec() != _ACCEPTED:
+            return
+        config.save(self.cfg)
+        self._service_changed()        # a new key may reveal more models
+
     def run(self):
         if self.exec() != _ACCEPTED: return None
         nop = self.m[self.model.currentData()].get("no_prompt", False)
@@ -134,3 +148,57 @@ def build_report(text):
 def show_report(text):
     """Scrollable, copyable self-test output."""
     build_report(text).exec()
+
+
+class SettingsDialog(QtWidgets.QDialog):
+    """API keys and the export preset override, written to
+    ~/.config/flame-io-gen/config.json (mode 600)."""
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+        self.setWindowTitle("flame-io-gen settings")
+        self.resize(560, 220)
+        L = QtWidgets.QFormLayout(self)
+
+        self.google = QtWidgets.QLineEdit(cfg.get("google_api_key", ""))
+        self.runway = QtWidgets.QLineEdit(cfg.get("runway_api_key", ""))
+        for box, where in ((self.google, "aistudio.google.com"),
+                           (self.runway, "dev.runwayml.com")):
+            box.setEchoMode(_PASSWORD)
+            box.setPlaceholderText(f"paste your key from {where}")
+
+        L.addRow("Google key", self.google)
+        L.addRow("Runway key", self.runway)
+
+        self.preset = QtWidgets.QLineEdit(cfg.get("export_preset", ""))
+        self.preset.setPlaceholderText(
+            "optional — absolute path to a Flame export preset .xml")
+        L.addRow("Export preset", self.preset)
+
+        show = QtWidgets.QCheckBox("Show keys")
+        show.toggled.connect(self._toggle_echo)
+        L.addRow("", show)
+
+        note = QtWidgets.QLabel(
+            "Keys are stored in ~/.config/flame-io-gen/config.json, readable "
+            "only by you. A facility-wide key set in FLAME_IOGEN_GOOGLE_KEY "
+            "or FLAME_IOGEN_RUNWAY_KEY overrides this.")
+        note.setWordWrap(True)
+        L.addRow("", note)
+
+        bb = QtWidgets.QDialogButtonBox(_OK | _CANCEL)
+        bb.accepted.connect(self._save)
+        bb.rejected.connect(self.reject)
+        L.addRow(bb)
+
+    def _toggle_echo(self, on):
+        mode = _enum(QtWidgets.QLineEdit, "EchoMode", "Normal") if on else _PASSWORD
+        self.google.setEchoMode(mode)
+        self.runway.setEchoMode(mode)
+
+    def _save(self):
+        self.cfg["google_api_key"] = self.google.text().strip()
+        self.cfg["runway_api_key"] = self.runway.text().strip()
+        self.cfg["export_preset"] = self.preset.text().strip()
+        self.accept()
