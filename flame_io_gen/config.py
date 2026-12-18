@@ -22,6 +22,7 @@ def result_name(source, when: str, ext: str = ".mp4") -> str:
 
 DEFAULTS = {
     "venice_api_key": "", "google_api_key": "", "runway_api_key": "",
+    "higgsfield_api_key": "",
     "default_service": "venice",
     "default_model": "",
     "venice_max_mb": 25,
@@ -47,6 +48,8 @@ def load():
         "FLAME_IOGEN_GOOGLE_KEY", d.get("google_api_key") or d.get("api_key", ""))
     d["runway_api_key"] = os.environ.get(
         "FLAME_IOGEN_RUNWAY_KEY", d["runway_api_key"])
+    d["higgsfield_api_key"] = os.environ.get(
+        "FLAME_IOGEN_HIGGSFIELD_KEY", d.get("higgsfield_api_key", ""))
     d["venice_api_key"] = os.environ.get(
         "FLAME_IOGEN_VENICE_KEY", d.get("venice_api_key", ""))
     return d

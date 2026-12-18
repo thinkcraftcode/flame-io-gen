@@ -267,6 +267,7 @@ def _connection_report() -> str:
             ("Venice  ", "https://api.venice.ai/api/v1/models?type=video"),
             ("Google  ", "https://generativelanguage.googleapis.com/v1beta/models"),
             ("Runway  ", "https://api.dev.runwayml.com/v1"),
+            ("Higgsfield", "https://api.higgsfield.ai/requests/00000000-0000-0000-0000-000000000000/status"),
             ("GitHub  ", "https://api.github.com")):
         try:
             net.request(url, timeout=20)

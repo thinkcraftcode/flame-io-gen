@@ -10,7 +10,7 @@ no admin rights needed.
 |---|---|
 | Flame 2027.2, macOS, Venice | Working end to end |
 | Flame 2025.2.5, Linux, Venice | Working end to end |
-| Runway, Google direct | Untested against the live services |
+| Runway, Google direct, Higgsfield | Untested against the live services |
 
 ## Install
 
@@ -55,6 +55,7 @@ In/Out sends only that range of the clip.
 | Venice *(default)* | Video-to-video, edit and upscale models from most vendors, listed live | [venice.ai](https://venice.ai/settings/api/models) |
 | Google | Gemini Omni | Google AI Studio, paid plan |
 | Runway | Gen-4 Aleph; Ruby (SDR to 16-bit HDR) | Runway |
+| Higgsfield | Happy Wan Edit, Happy Wan Prime Edit (to 4K), clips to 45 s | console.higgsfield.ai, entered as `key_id:key_secret` |
 
 Upload limits: Venice 25 MB (**Raw** overrides it), Runway 16 MB. A clip over
 the limit is re-encoded with `ffmpeg` if it is installed; otherwise the job
@@ -74,8 +75,8 @@ Linux. On macOS, Flame cannot read `~/Documents` or `~/Desktop`.
 
 **Settings...** holds the API keys, a CA bundle override and an export preset
 override, stored in `~/.config/flame-io-gen/config.json` (mode 600).
-`FLAME_IOGEN_VENICE_KEY`, `FLAME_IOGEN_GOOGLE_KEY` and
-`FLAME_IOGEN_RUNWAY_KEY` override the file for a facility-wide key.
+`FLAME_IOGEN_VENICE_KEY`, `FLAME_IOGEN_GOOGLE_KEY`,
+`FLAME_IOGEN_RUNWAY_KEY` and `FLAME_IOGEN_HIGGSFIELD_KEY` override the file for a facility-wide key.
 
 ## Before client work
 
@@ -84,7 +85,7 @@ whoever owns the plate.
 
 ## Contributing
 
-Most wanted: a live Runway job, a live Google job.
+Most wanted: a live Runway job, a live Google job, a live Higgsfield job.
 
 1. Read [docs/flame-notes.md](docs/flame-notes.md). Two rules crash Flame if
    broken: the hook file stays at the top level of the hook folder, and the
@@ -94,6 +95,7 @@ Most wanted: a live Runway job, a live Google job.
    ```bash
    python3 tests/test_offline.py
    python3 tests/test_venice_e2e.py
+   python3 tests/test_higgsfield_e2e.py
    python3 tests/test_job_e2e.py
    pip install PySide6-Essentials
    QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py

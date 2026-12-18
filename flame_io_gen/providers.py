@@ -458,5 +458,93 @@ class Venice:
         return dest
 
 
-PROVIDERS = {"venice": Venice(), "google": Google(), "runway": Runway()}
+class Higgsfield:
+    """Higgsfield API. The key is entered as key_id:key_secret."""
+    key_name, label = "higgsfield_api_key", "Higgsfield"
+    max_upload_mb = 1900
+    API = "https://api.higgsfield.ai"
+    MODELS = {
+        "alibaba/happy-wan/video-edit": {
+            "label": "Happy Wan Edit", "max_seconds": 45, "fps": None,
+            "resolutions": ["1080p", "720p", "480p"]},
+        "alibaba/happy-wan-prime/video-edit": {
+            "label": "Happy Wan Prime Edit", "max_seconds": 45, "fps": None,
+            "resolutions": ["4k", "1080p", "720p", "480p"]},
+    }
+    FAILED = ("failed", "nsfw", "canceled")
+
+    def _h(self, key):
+        if ":" not in key:
+            raise RuntimeError(
+                "The Higgsfield key must be entered as key_id:key_secret "
+                "(both parts, joined by a colon) in Settings.")
+        return {"Authorization": f"Key {key}", "Content-Type": "application/json"}
+
+    def list_models(self, key):
+        return dict(self.MODELS)
+
+    def _call(self, url, body=None, key=None):
+        data = json.dumps(body).encode() if body is not None else None
+        try:
+            raw, _ = net.request(url, data=data, headers=self._h(key), timeout=120)
+        except net.HTTPError as exc:
+            raise RuntimeError("Higgsfield: " + exc.describe()) from None
+        return json.loads(raw)
+
+    def _upload(self, key, path):
+        if path.suffix.lower() != ".mp4":
+            raise RuntimeError(
+                f"Higgsfield accepts MP4 uploads only; the export is {path.suffix}. "
+                "Pin an MP4 export preset in Settings.")
+        slot = self._call(f"{self.API}/files/generate-upload-url",
+                          {"content_type": "video/mp4"}, key)
+        headers = dict(slot.get("upload_headers") or {})
+        headers.setdefault("Content-Type", "video/mp4")
+        try:
+            net.request(slot["upload_url"], data=path.read_bytes(),
+                        headers=headers, method="PUT", timeout=900,
+                        record=False)
+        except net.HTTPError as exc:
+            raise RuntimeError("Higgsfield upload failed: " + exc.describe()) from None
+        return slot["public_url"]
+
+    def run(self, key, model, src, prompt, resolution, say, limit=3600):
+        spec = self.MODELS.get(model, {})
+        video_url = self._upload(key, pathlib.Path(src))
+        body = {"prompt": prompt, "video_url": video_url, "duration": -1}
+        if resolution in spec.get("resolutions", []):
+            body["resolution"] = resolution
+        job = self._call(f"{self.API}/{model}", body, key)
+        request_id = job["request_id"]
+        say("queued — generating")
+        started = time.time()
+        while time.time() - started < limit:
+            state = self._call(f"{self.API}/requests/{request_id}/status", key=key)
+            status = str(state.get("status", "")).lower()
+            if status == "completed":
+                url = (state.get("video") or {}).get("url")
+                if not url:
+                    raise RuntimeError("Higgsfield reports completed but returned "
+                                       "no video: " + str(state)[:300])
+                return url, key
+            if status in self.FAILED:
+                raise RuntimeError(f"Higgsfield reports {status}: "
+                                   f"{state.get('error') or 'no reason given'}")
+            waited = time.time() - started
+            say(f"generating — {int(waited // 60)}m{int(waited % 60):02d}s elapsed")
+            time.sleep(POLL_SECONDS)
+        raise RuntimeError("Higgsfield did not finish within an hour.")
+
+    def download(self, key, uri, dest):
+        dest = pathlib.Path(dest)
+        try:
+            body, _ = net.request(uri, timeout=600)
+        except net.HTTPError as exc:
+            raise RuntimeError("Download failed: " + exc.describe()) from None
+        dest.write_bytes(body)
+        return dest
+
+
+PROVIDERS = {"venice": Venice(), "google": Google(), "runway": Runway(),
+             "higgsfield": Higgsfield()}
 DEFAULT = "venice"
