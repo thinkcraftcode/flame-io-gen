@@ -45,6 +45,16 @@ class H(BaseHTTPRequestHandler):
                                     "content_type": body.get("content_type"),
                                     "upload_headers": {"Content-Type": "video/mp4",
                                                        "x-amz-tagging": "retention=temporary"}})
+        if self.path.startswith(("/kling-video/", "/bytedance/")):
+            kling = self.path.startswith("/kling-video/")
+            allowed = ({"prompt", "video_urls", "mode", "elements", "image_urls"} if kling else
+                       {"prompt", "video_url", "video_urls", "audio_urls", "image_urls",
+                        "resolution", "bitrate_mode", "generate_audio"})
+            source = body.get("video_urls") if kling else body.get("video_url")
+            if set(body) - allowed or not source or (kling and len(source) != 1):
+                return self._json(422, {"error": f"invalid request: {sorted(set(body) - allowed)}"})
+            S["submit"] = (self.path, body)
+            return self._json(200, {"status": "queued", "request_id": "r-1"})
         if self.path.endswith("/video-edit"):
             extra = set(body) - {"mode", "prompt", "duration", "video_url", "audio_urls",
                                  "image_urls", "resolution", "dynamic_range", "generate_audio"}
@@ -107,6 +117,31 @@ print("2. a resolution the model lacks is left out")
 S["polls"] = 0
 Hf.run("ID:SECRET", "alibaba/happy-wan/video-edit", str(src), "x", "4k", said.append)
 check("4k is not sent to the 1080p model", "resolution" not in S["submit"][1], S["submit"][1])
+
+print("2b. each model family gets the body its documentation specifies")
+pub = Hf.API + "/public/in.mp4"
+for model, res, secs, want in (
+        ("bytedance/seedance-2.5/video-edit", "1080p", 5,
+         {"prompt": "x", "video_url": pub, "resolution": "1080p"}),
+        ("kling-video/o3/video-edit", "4k", 5,
+         {"prompt": "x", "video_urls": [pub], "mode": "4k"}),
+        ("kling-video/omni/video-edit", "pro", 5,
+         {"prompt": "x", "video_urls": [pub], "mode": "pro"}),
+        ("alibaba/happy-wan-prime/video-edit", "4k", 5,
+         {"prompt": "x", "video_url": pub, "duration": -1, "resolution": "4k"})):
+    S["polls"], S["submit"] = 0, None
+    Hf.run("ID:SECRET", model, str(src), "x", res, said.append, seconds=secs)
+    check(model, S["submit"] and S["submit"][0] == "/" + model and S["submit"][1] == want,
+          S["submit"])
+S["put"] = None
+for model, secs, word in (("kling-video/omni/video-edit", 12, "at most 10"),
+                          ("kling-video/o3/video-edit", 2, "at least 3")):
+    try:
+        Hf.run("ID:SECRET", model, str(src), "x", "pro", said.append, seconds=secs)
+        check(f"{model} refuses a {secs}s clip", False)
+    except RuntimeError as exc:
+        check(f"{model} refuses a {secs}s clip before uploading",
+              word in str(exc) and S["put"] is None, exc)
 
 print("3. failures are reported in plain words")
 for bad, expect in (("nokey", "key_id:key_secret"), ("ID:WRONG", "401")):

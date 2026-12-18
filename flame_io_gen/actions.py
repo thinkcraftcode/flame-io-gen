@@ -67,6 +67,8 @@ def _run_job(src, job, opts, cfg):
             kw["seconds"] = opts.get("seconds")
             kw["raw"] = opts.get("raw", False)
             kw["max_mb"] = cfg.get("venice_max_mb")
+        elif opts["service"] == "higgsfield":
+            kw = {"seconds": opts.get("seconds")}
         else:
             kw.pop("w"); kw.pop("h")
         uri, dl_key = prov.run(key, opts["model"], src, opts["prompt"],

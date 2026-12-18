@@ -55,7 +55,7 @@ In/Out sends only that range of the clip.
 | Venice *(default)* | Video-to-video, edit and upscale models from most vendors, listed live | [venice.ai](https://venice.ai/settings/api/models) |
 | Google | Gemini Omni | Google AI Studio, paid plan |
 | Runway | Gen-4 Aleph; Ruby (SDR to 16-bit HDR) | Runway |
-| Higgsfield | Happy Wan Edit, Happy Wan Prime Edit (to 4K), clips to 45 s | console.higgsfield.ai, entered as `key_id:key_secret` |
+| Higgsfield | Seedance 2.5 Edit, Kling O3 Edit, Kling Omni Edit, Happy Wan Edit, Happy Wan Prime Edit | console.higgsfield.ai, entered as `key_id:key_secret` |
 
 Upload limits: Venice 25 MB (**Raw** overrides it), Runway 16 MB. A clip over
 the limit is re-encoded with `ffmpeg` if it is installed; otherwise the job

@@ -464,12 +464,26 @@ class Higgsfield:
     max_upload_mb = 1900
     API = "https://api.higgsfield.ai"
     MODELS = {
+        "bytedance/seedance-2.5/video-edit": {
+            "label": "ByteDance — Seedance 2.5 Edit", "max_seconds": 30, "fps": None,
+            "resolutions": ["1080p", "720p", "480p"],
+            "video_field": "video_url", "option": "resolution"},
+        "kling-video/o3/video-edit": {
+            "label": "Kling — O3 Edit", "min_seconds": 3, "max_seconds": 15.5,
+            "fps": None, "resolutions": ["pro", "std", "4k"],
+            "video_field": "video_urls", "option": "mode", "max_mb": 200},
+        "kling-video/omni/video-edit": {
+            "label": "Kling — Omni Edit", "min_seconds": 3, "max_seconds": 10,
+            "fps": None, "resolutions": ["pro", "std"],
+            "video_field": "video_urls", "option": "mode", "max_mb": 200},
         "alibaba/happy-wan/video-edit": {
-            "label": "Happy Wan Edit", "max_seconds": 45, "fps": None,
-            "resolutions": ["1080p", "720p", "480p"]},
+            "label": "Alibaba — Happy Wan Edit", "max_seconds": 45, "fps": None,
+            "resolutions": ["1080p", "720p", "480p"],
+            "video_field": "video_url", "option": "resolution", "duration": -1},
         "alibaba/happy-wan-prime/video-edit": {
-            "label": "Happy Wan Prime Edit", "max_seconds": 45, "fps": None,
-            "resolutions": ["4k", "1080p", "720p", "480p"]},
+            "label": "Alibaba — Happy Wan Prime Edit", "max_seconds": 45, "fps": None,
+            "resolutions": ["4k", "1080p", "720p", "480p"],
+            "video_field": "video_url", "option": "resolution", "duration": -1},
     }
     FAILED = ("failed", "nsfw", "canceled")
 
@@ -508,12 +522,38 @@ class Higgsfield:
             raise RuntimeError("Higgsfield upload failed: " + exc.describe()) from None
         return slot["public_url"]
 
-    def run(self, key, model, src, prompt, resolution, say, limit=3600):
-        spec = self.MODELS.get(model, {})
+    def _check(self, spec, path, seconds):
+        label = spec.get("label", "This model")
+        lo, hi = spec.get("min_seconds"), spec.get("max_seconds")
+        if seconds and lo and seconds < lo:
+            raise RuntimeError(f"{label} needs at least {lo:g} seconds; "
+                               f"the clip is {seconds:.1f}s. Nothing was uploaded.")
+        if seconds and hi and seconds > hi:
+            raise RuntimeError(f"{label} takes at most {hi:g} seconds; "
+                               f"the clip is {seconds:.1f}s. Set In/Out to a "
+                               "shorter range. Nothing was uploaded.")
+        cap = spec.get("max_mb")
+        size = path.stat().st_size / 1e6
+        if cap and size > cap:
+            raise RuntimeError(f"{label} takes files up to {cap} MB; the export "
+                               f"is {size:.0f} MB. Nothing was uploaded.")
+
+    def run(self, key, model, src, prompt, resolution, say, seconds=None, limit=3600):
+        spec = self.MODELS.get(model)
+        if spec is None:
+            raise RuntimeError(f"Unknown Higgsfield model: {model}")
+        self._h(key)
+        self._check(spec, pathlib.Path(src), seconds)
         video_url = self._upload(key, pathlib.Path(src))
-        body = {"prompt": prompt, "video_url": video_url, "duration": -1}
-        if resolution in spec.get("resolutions", []):
-            body["resolution"] = resolution
+        body = {"prompt": prompt}
+        if spec["video_field"] == "video_urls":
+            body["video_urls"] = [video_url]
+        else:
+            body["video_url"] = video_url
+        if "duration" in spec:
+            body["duration"] = spec["duration"]
+        if resolution in spec["resolutions"]:
+            body[spec["option"]] = resolution
         job = self._call(f"{self.API}/{model}", body, key)
         request_id = job["request_id"]
         say("queued — generating")
