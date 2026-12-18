@@ -18,7 +18,7 @@ no admin rights needed.
 curl -fsSL https://raw.githubusercontent.com/thinkcraftcode/flame-io-gen/main/install.sh | bash
 ```
 
-Then in Flame: **Python → Rescan Python Hooks**. Run the same line to update.
+Then in Flame: **Python → Rescan Python Hooks**. 
 
 ## Use
 
