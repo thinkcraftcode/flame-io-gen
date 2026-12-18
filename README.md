@@ -9,7 +9,7 @@ no admin rights needed.
 | | Status |
 |---|---|
 | Flame 2027.2, macOS, Venice | Working end to end |
-| Flame 2025.2.5, Linux, Venice | Working end to end |
+| Flame 2025.2, Linux, Venice | Working end to end |
 | Runway, Google direct, Higgsfield | Untested against the live services |
 
 ## Install
