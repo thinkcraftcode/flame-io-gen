@@ -96,7 +96,8 @@ def _run_job(src, job, opts, cfg):
                 pass
 
         say("importing into Batch")
-        compat.import_to_batch(str(out), out.stem, on_done=_imported)
+        compat.import_to_batch(str(out), out.stem, on_done=_imported,
+                               origin=opts.get("origin"))
     except Exception as exc:
         say(f"failed: {exc}")
         print(traceback.format_exc())
@@ -152,6 +153,10 @@ def _launch(selection):
     if changed:
         config.save(cfg)
     opts["stamp"] = config.stamp()
+    try:
+        opts["origin"] = compat.source_origin(clip)
+    except Exception:
+        opts["origin"] = None
 
     try:
         job = config.job_dir(cfg, opts["stamp"])

@@ -83,7 +83,7 @@ def check(label, cond, detail=""):
 RESULT = "tst050_no_people_v2_ai-gen_261217_1254.mp4"
 
 
-def run(batch, st=None, media_panel=False):
+def run(batch, st=None, media_panel=False, origin=None):
     st = st or State(polls_before_done=2)
     srv, port = serve(st)
     V = providers.PROVIDERS["venice"]
@@ -114,7 +114,8 @@ def run(batch, st=None, media_panel=False):
     src.write_bytes(MP4)
     opts = {"stamp": "261217_1254", "service": "venice", "model": "gemini-omni-flash-1-1-video-to-video",
             "prompt": "add falling confetti to this scene", "resolution": "720p",
-            "w": 1920, "h": 1080, "seconds": 52 / 24.0, "raw": False}
+            "w": 1920, "h": 1080, "seconds": 52 / 24.0, "raw": False,
+            "origin": origin}
     cfg = {"venice_api_key": "KEY", "venice_max_mb": 25}
     try:
         actions._run_job(str(src), job, opts, cfg)
@@ -319,6 +320,41 @@ if _sh.which("ffmpeg"):
              "-pix_fmt", "yuv420p", str(_m)], check=True)
     check("the exported length is measured from the file",
           abs((_tc.duration(_m) or 0) - 2.0) < 0.1, str(_tc.duration(_m)))
+
+print("\n5h. the result lands beside its source")
+class PyClipNode:
+    def __init__(self, name): self.name = Attr(name)
+class PyReelGroup: pass
+class PyReel:
+    def __init__(self, name): self.name, self.parent = Attr(name), PyReelGroup()
+class PyClip:
+    def __init__(self, name, parent): self.name, self.parent = Attr(name), parent
+
+b = Batch(reels=("plates", "comps"))
+b.reels[1].clips = [types.SimpleNamespace(name=Attr("POR_590"))]
+flame.batch = b
+_o = compat.source_origin(PyClipNode("POR_590"))
+check("a Batch clip's reel is found by the clip's name", _o == ("batch", "comps"), str(_o))
+job, _ = run(b, origin=_o)
+check("the result lands in that reel, not the first",
+      b.imported and b.imported[0].reel == "comps", [n.reel for n in b.imported])
+
+_reel = PyReel("Sequences")
+_o = compat.source_origin(PyClip("POR_590", _reel))
+check("a Desktop clip's reel is its parent",
+      _o and _o[0] == "container" and _o[1] is _reel and "Sequences" in _o[2], str(_o))
+b = Batch()
+job, _ = run(b, media_panel=True, origin=_o)
+check("the result goes to that Desktop reel, not to Batch",
+      not b.imported and flame.media_imports and flame.media_imports[0][1] is _reel,
+      str(flame.media_imports))
+check("and the artist is told where",
+      any("beside its source" in m for _, m in flame.console), flame.console[-1:])
+
+b = Batch(reels=("plates",))
+job, _ = run(b, origin=("batch", "a reel that was deleted"))
+check("a source reel that is gone falls back to the first reel",
+      b.imported and b.imported[0].reel == "plates")
 
 print("\n6. the service rejects the job")
 b = Batch()

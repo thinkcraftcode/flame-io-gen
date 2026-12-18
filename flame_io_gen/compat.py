@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "6f8ee25 (2026-12-18)"
+BUILD = "1ff25ec (2026-12-18)"
 
 try:
     import flame
@@ -601,16 +601,61 @@ _NO_CLIP = ("no clip to import", "no clip", "unsupported", "cannot read",
             "invalid media")
 
 
-def _import_file(path: str, label: str) -> tuple[bool, str, list[str], bool]:
-    """One file, every destination."""
+def source_origin(clip):
+    """Where the selected clip lives: ("batch", reel name), ("container",
+    reel or library, label), or None. Call on the main thread."""
+    batch = getattr(flame, "batch", None)
+    names = {plain(getattr(clip, "name", ""))}
+    inner = getattr(clip, "clip", None)
+    if inner is not None:
+        names.add(plain(getattr(inner, "name", "")))
+    names.discard("")
+
+    parent = getattr(clip, "parent", None)
+    owner = type(getattr(parent, "parent", None)).__name__
+    if parent is not None and type(clip).__name__ != "PyClipNode" and owner != "PyBatch":
+        return ("container", parent,
+                f"{type(parent).__name__[2:].lower() or 'reel'} "
+                f"'{plain(getattr(parent, 'name', ''))}'")
+
+    try:
+        for reel in (getattr(batch, "reels", None) or []):
+            for held in (getattr(reel, "clips", None) or []):
+                if plain(getattr(held, "name", "")) in names:
+                    return ("batch", plain(reel.name))
+    except Exception:
+        pass
+    if parent is not None and owner == "PyBatch":
+        return ("batch", plain(getattr(parent, "name", "")))
+    return None
+
+
+def _import_file(path: str, label: str, origin=None) -> tuple[bool, str, list[str], bool]:
+    """One file: beside its source first, then every other destination."""
     tried: list[str] = []
     unreadable = False
     batch = getattr(flame, "batch", None)
     importer = getattr(batch, "import_clip", None) if batch is not None else None
 
+    if origin and origin[0] == "container" and callable(getattr(flame, "import_clips", None)):
+        try:
+            clips = flame.import_clips(path, origin[1])
+            if clips:
+                try:
+                    clips[0].name = label
+                except Exception:
+                    pass
+                return True, f"imported beside its source in {origin[2]} as {label}", tried, False
+            tried.append(f"source {origin[2]}: returned nothing")
+        except Exception as exc:
+            tried.append(f"source {origin[2]}: {exc}")
+
     if callable(importer):
         existing = _batch_reel_names(batch)
         candidates = list(existing)
+        if origin and origin[0] == "batch" and origin[1] in candidates:
+            candidates.remove(origin[1])
+            candidates.insert(0, origin[1])
         if not candidates:
             candidates = ["Schematic Reel 1"]
 
@@ -705,7 +750,7 @@ def _staging_dirs() -> list[str]:
     return out
 
 
-def import_result(path: str, label: str) -> tuple[bool, str]:
+def import_result(path: str, label: str, origin=None) -> tuple[bool, str]:
     """Bring a finished file into Flame."""
     try:
         from . import transcode
@@ -715,7 +760,7 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
     label = safe_name(label)
     what = transcode.describe(path)
 
-    ok, message, tried, unreadable = _import_file(path, label)
+    ok, message, tried, unreadable = _import_file(path, label, origin)
     if ok:
         return True, message
 
@@ -735,7 +780,7 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
         except OSError as exc:
             notes.append(f"copy to {folder}: {exc}")
             continue
-        ok, message, tried2, _ = _import_file(staged, label)
+        ok, message, tried2, _ = _import_file(staged, label, origin)
         if ok:
             return True, (message + f" (from {staged} — Flame could not see "
                           f"{os.path.dirname(src)}; set Output folder to "
@@ -748,7 +793,7 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
     notes += [f"  {h}" for h in how]
     if converted:
         ok, message, tried2, _ = _import_file(
-            str(converted), safe_name(converted.stem))
+            str(converted), safe_name(converted.stem), origin)
         if ok:
             return True, message + " (converted to ProRes — Flame could not read the original)"
         notes += [f"converted ({transcode.describe(converted)}):"]
@@ -764,11 +809,11 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
                    + "\n".join(notes))
 
 
-def import_to_batch(path: str, label: str, on_done=None) -> None:
+def import_to_batch(path: str, label: str, on_done=None, origin=None) -> None:
     """Schedule import_result on Flame's main thread and report the outcome where the artist will see it."""
     def _do():
         try:
-            ok, message = import_result(path, label)
+            ok, message = import_result(path, label, origin)
         except Exception:
             ok, message = False, (f"import crashed.\n\nThe finished file is "
                                   f"here:\n{path}\n\n{traceback.format_exc()}")
@@ -865,6 +910,13 @@ def probe(clip=None) -> str:
                                "bit_depth", "ratio", "name")
                    if hasattr(clip, a)]
         lines.append(f"  attrs present    : {', '.join(present) or 'none'}")
+        try:
+            origin = source_origin(clip)
+            where = (f"Batch reel '{origin[1]}'" if origin and origin[0] == "batch"
+                     else origin[2] if origin else "not found (first Batch reel)")
+        except Exception as exc:
+            where = f"unknown ({exc})"
+        lines.append(f"  result lands in  : {where}")
         for label, source in exportable_sources(clip):
             marks = ", ".join(
                 f"{a}={plain(getattr(source, a, 'absent'))}"

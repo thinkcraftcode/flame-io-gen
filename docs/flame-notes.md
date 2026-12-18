@@ -44,6 +44,9 @@ off to the main thread.
 
 - `flame.batch.import_clip(path, reel)` takes schematic reels by name, not
   shelf reels.
+- The result goes to the source's own reel (`compat.source_origin`): a Media
+  Panel clip's `parent`, or for a Batch clip node the Batch reel holding a
+  clip of the same name. The first Batch reel is the fallback.
 - On macOS, Flame cannot read `~/Documents` or `~/Desktop`. Output goes to
   `/Users/Shared/flame-io-gen` (Linux: `~/flame-io-gen`).
 

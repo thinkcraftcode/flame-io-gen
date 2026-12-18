@@ -35,9 +35,18 @@ AI
 
 <img width="606" height="512" alt="Edit With AI prompt modal" src="https://github.com/user-attachments/assets/443b2e17-4abb-4ad2-8914-42fa403db339" />
 
-Anything the service will change is amber before you send. 
-The job runs in the background, progress updated in the Console.
-Model output lands in the source reel.
+Anything the service will change is amber before you send. After Send, the
+job runs in the background.
+
+The result lands beside its source:
+
+| Source | Result goes to |
+|---|---|
+| Clip on a Desktop reel or in a library | The same reel or library |
+| Clip in the Batch schematic | The Batch reel holding that clip, with a new clip node |
+| Source reel not found | The first reel of the current Batch |
+
+In/Out sends only that range of the clip.
 
 ## Services
 
