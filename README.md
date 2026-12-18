@@ -106,5 +106,12 @@ Most wanted: a live Runway job, a live Google job, a live Higgsfield job.
    job's `error.log`. Keys are redacted; check the prompt and file names are
    fine to share.
 
+To contribute, fork the repository, make the change on a branch and open a
+pull request.
+
+Working with an AI coding assistant: `CLAUDE.md` holds the project rules.
+Claude Code reads it automatically; for other assistants, point them at it
+first.
+
 Never commit a key, and never add an option that turns off certificate
 checking.

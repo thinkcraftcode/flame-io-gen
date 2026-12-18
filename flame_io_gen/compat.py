@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "cab767c (2026-12-18)"
+BUILD = "ebde518 (2026-12-18)"
 
 try:
     import flame
