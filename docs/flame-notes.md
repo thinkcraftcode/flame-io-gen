@@ -36,6 +36,9 @@ off to the main thread.
 - Only presets from the running Flame version's folder are used.
 - `PyExporter` takes a `PyClip`; `export_clip` unwraps other selections.
 - A file on disk is not proof of an export. Check it with `compat.playable`.
+- In/Out is applied by setting the clip's `in_mark`/`out_mark` (out is
+  exclusive) with `export_between_marks`, then restoring the clip's own
+  marks. The exported file's length is measured before upload.
 
 ## Import
 

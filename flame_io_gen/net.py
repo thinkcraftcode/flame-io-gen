@@ -1,24 +1,4 @@
-"""HTTP for Flame's bundled Python, which ships without a usable CA bundle.
-
-Flame's interpreter does not consult the macOS keychain, so a plain
-urlopen() to any https host fails with:
-
-    SSLCertVerificationError: unable to get local issuer certificate
-
-and on a facility machine behind TLS-inspecting VPN software (GlobalProtect
-and friends) the corporate root is in the keychain and in no file Python
-looks at. So the bundle is resolved in order, widest trust last:
-
-  1. SSL_CERT_FILE / REQUESTS_CA_BUNDLE, if the artist set one
-  2. ca_bundle in our own config
-  3. certifi, if Flame's Python happens to have it
-  4. /etc/ssl/cert.pem — Apple's system roots
-  5. a bundle exported from the macOS keychains, which is the only one that
-     carries a corporate root; cached under ~/.config/flame-io-gen
-
-Verification is never disabled. Client plates are leaving the building over
-these connections; an unverified link is not a fix.
-"""
+"""HTTP for Flame's bundled Python, which ships without a usable CA bundle."""
 from __future__ import annotations
 import json
 import os
@@ -36,8 +16,7 @@ _source: str = "not resolved"
 
 
 def _export_keychain_roots() -> pathlib.Path | None:
-    """Dump the macOS trust store to a PEM bundle. This is what picks up a
-    corporate root installed by VPN or MDM software."""
+    """Dump the macOS trust store to a PEM bundle."""
     if os.uname().sysname != "Darwin":
         return None
     keychains = ["/System/Library/Keychains/SystemRootCertificates.keychain",
@@ -119,7 +98,7 @@ def context() -> ssl.SSLContext:
         except Exception:
             pass
 
-    _context = ssl.create_default_context()      # last resort: the default
+    _context = ssl.create_default_context()
     _source = "python default (likely to fail in Flame)"
     return _context
 
@@ -136,11 +115,7 @@ def reset() -> None:
 
 
 class HTTPError(RuntimeError):
-    """An HTTP failure that keeps the service's structured reply.
-
-    Services say precisely what is wrong — which field, and why. Raising only
-    a formatted string throws that away and leaves the caller retrying blind.
-    """
+    """An HTTP failure that keeps the service's structured reply."""
 
     def __init__(self, status: int, message: str, body: str):
         super().__init__(f"HTTP {status}: {message}")
@@ -156,12 +131,7 @@ class HTTPError(RuntimeError):
             return {}
 
     def field_problems(self) -> dict:
-        """{field: [messages]} from the service's own validation errors.
-
-        Every message is kept. Venice reports two problems for one field
-        ("must be a positive number", "must not exceed 300 seconds"); keeping
-        only the last one hid the message that explained the failure.
-        """
+        """{field: [messages]} from the service's own validation errors."""
         out: dict = {}
 
         def add(name, message):
@@ -198,9 +168,6 @@ class HTTPError(RuntimeError):
         return f"HTTP {self.status}: {self.message}"
 
 
-# Every exchange is recorded so a failure can be written to the job log. An
-# HTTP error carries the service's own message in its body; without it all you
-# get is "HTTP Error 400: Bad Request", which says nothing.
 LOG: list[dict] = []
 _MAX_LOG = 20
 
@@ -228,7 +195,7 @@ def _summarise(data):
         parsed = json.loads(data)
     except Exception:
         return f"<{len(data)} bytes>"
-    if isinstance(parsed, dict):           # keep the shape, drop the payload
+    if isinstance(parsed, dict):
         for k, v in list(parsed.items()):
             if isinstance(v, str) and len(v) > 300:
                 parsed[k] = f"<{len(v)} chars omitted>"
@@ -237,12 +204,7 @@ def _summarise(data):
 
 def request(url, data=None, headers=None, method=None, timeout=300,
             record=True):
-    """urlopen with a working CA bundle. Returns (body_bytes, headers).
-
-    record=False skips logging a *successful* exchange — used while polling,
-    where hundreds of identical replies would push the request that matters
-    out of the log. Failures are always recorded.
-    """
+    """urlopen with a working CA bundle."""
     req = urllib.request.Request(url, data=data, headers=headers or {},
                                  method=method)
     sent = _summarise(data)
@@ -267,7 +229,7 @@ def request(url, data=None, headers=None, method=None, timeout=300,
 
 
 def note(label: str, detail) -> None:
-    """Put a milestone in the exchange log (e.g. each new polling state)."""
+    """Put a milestone in the exchange log (e.g."""
     _record(label, None, True, detail if isinstance(detail, str)
             else json.dumps(detail, default=str))
 

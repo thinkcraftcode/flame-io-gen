@@ -1,14 +1,3 @@
-"""The whole job, export handed in, clip handed back: upload -> queue -> poll
--> download -> import into Batch. A fake Flame stands in for the application
-and tests/fake_venice.py for the service; everything between is the real code.
-
-    python3 tests/test_job_e2e.py
-
-The import step is tested against Batches that are NOT laid out the way the
-code would like — renamed reels, no reels, an import that refuses — because
-the artist's setup is not under our control and "nothing came back" is the
-one outcome that must never happen silently.
-"""
 import os, sys, tempfile, types, pathlib
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -53,9 +42,6 @@ class Batch:
 
 
 class RealBatch(Batch):
-    """The Flame 2027.2 Batch from a real failed import: two schematic reels,
-    a shelf reel, and a movie reader that finds no clip in the service's MP4
-    but reads a QuickTime MOV."""
     def __init__(self):
         super().__init__(reels=("Untitled Reel", "tst030_ai_background"))
         self.shelf_reels = [Reel("Batch Renders")]
@@ -81,11 +67,11 @@ flame.schedule_idle_event = lambda fn: fn()
 flame.media_imports = []
 sys.modules["flame"] = flame
 
-from fake_venice import MP4, State, serve                        # noqa: E402
-from flame_io_gen import actions, compat, dialog, providers      # noqa: E402
+from fake_venice import MP4, State, serve
+from flame_io_gen import actions, compat, dialog, providers
 
 REPORTS = []
-dialog.show_report = lambda text: REPORTS.append(text)   # never block on a modal
+dialog.show_report = lambda text: REPORTS.append(text)
 
 FAILS = []
 def check(label, cond, detail=""):
@@ -104,7 +90,7 @@ def run(batch, st=None, media_panel=False):
     V.API = f"http://127.0.0.1:{port}/api/v1"
     V.POLL_SECONDS = 0.01
     providers.Venice._constraints = {}
-    V.list_models("KEY")                       # as the dialog does
+    V.list_models("KEY")
 
     flame.batch = batch
     flame.console.clear(); flame.media_imports.clear(); REPORTS.clear()
@@ -137,7 +123,6 @@ def run(batch, st=None, media_panel=False):
     return job, st
 
 
-# never write into the machine's real shared folders from a test
 _stage = tempfile.mkdtemp(suffix="_stage")
 compat._staging_dirs = lambda: [_stage]
 
@@ -200,7 +185,6 @@ check("job.log says it was not imported",
       "NOT imported" in (job / "job.log").read_text())
 
 print("\n5b. the real failure: Flame finds no clip in the service's MP4")
-# This scenario converts the result, so the service must return a real video.
 import re as _re
 import fake_venice as _fv, shutil as _sh, subprocess as _sp
 _dummy = _fv.MP4
@@ -221,7 +205,7 @@ check("the clip ends up in Batch", len(b.imported) == 1,
 if b.imported:
     n = b.imported[0]
     check("in the first schematic reel", n.reel == "Untitled Reel", n.reel)
-    check("as a QuickTime MOV Flame can read", n.path.endswith("_flame.mov"), n.path)
+    check("as a QuickTime MOV Flame can read", n.path.endswith("_ai-gen_prores_261217_1254.mov"), n.path)
 check("no file is offered to more than one reel",
       {reel for _, reel in b.asked} == {"Untitled Reel"} and len(b.asked) <= 3, b.asked)
 check("the shelf reel 'Batch Renders' is never asked",
@@ -265,7 +249,7 @@ class BlindBatch(RealBatch):
 _vis = tempfile.mkdtemp(suffix="_visible")
 _orig_staging = compat._staging_dirs
 compat._staging_dirs = lambda: [_vis]
-_fv.MP4 = _dummy                 # visibility alone must be enough: no convert
+_fv.MP4 = _dummy
 try:
     b = BlindBatch()
     job, _ = run(b)
@@ -304,6 +288,37 @@ check("it reports connection and presets in one window",
       REPORTS[0][-300:] if REPORTS else "no report")
 
 _fv.MP4 = _dummy
+
+print("\n5g. In/Out trims the export")
+class _Clip:
+    def __init__(self):
+        self.start_frame, self.in_mark, self.out_mark = 1001, None, None
+class _Exp:
+    seen = []
+    def __init__(self): self.export_between_marks = False
+    def export(self, source, preset, out_dir):
+        _Exp.seen.append((source.in_mark, source.out_mark, self.export_between_marks))
+        pathlib.Path(out_dir, "plate.mp4").write_bytes(b"\0\0\0\x18ftypisom" + b"x" * 6000)
+flame.PyExporter = _Exp
+flame.PyTime = lambda n: n
+_c = _Clip()
+_out = tempfile.mkdtemp()
+compat.export_clip(_c, _out, preset="/p/x.xml", pinned=True, marks=(5, 12))
+check("marks are set from the clip's own start frame, out exclusive",
+      _Exp.seen and _Exp.seen[0] == (1005, 1013, True), str(_Exp.seen))
+check("the artist's own marks are put back", (_c.in_mark, _c.out_mark) == (None, None),
+      str((_c.in_mark, _c.out_mark)))
+_Exp.seen.clear()
+compat.export_clip(_Clip(), tempfile.mkdtemp(), preset="/p/x.xml", pinned=True)
+check("a full-length job touches no marks", _Exp.seen[0] == (None, None, False), str(_Exp.seen))
+from flame_io_gen import transcode as _tc
+if _sh.which("ffmpeg"):
+    _m = pathlib.Path(tempfile.mkdtemp()) / "d.mp4"
+    _sp.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+             "testsrc2=size=320x240:rate=24", "-t", "2", "-c:v", "libx264",
+             "-pix_fmt", "yuv420p", str(_m)], check=True)
+    check("the exported length is measured from the file",
+          abs((_tc.duration(_m) or 0) - 2.0) < 0.1, str(_tc.duration(_m)))
 
 print("\n6. the service rejects the job")
 b = Batch()

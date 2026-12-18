@@ -1,12 +1,3 @@
-"""End-to-end test of the Venice path against a local server that behaves the
-way docs.venice.ai specifies and the way real replies from the box looked.
-
-    python3 tests/test_venice_e2e.py
-
-Real urllib, real request/response parsing, real polling and download — only
-the host is fake. The validation replies are copied verbatim from failed
-jobs, so the corrections are tested against what Venice actually says.
-"""
 import json, os, sys, tempfile, threading, types, pathlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -16,9 +7,9 @@ fake = types.ModuleType("flame")
 fake.PyClip = fake.PyClipNode = type("C", (), {})
 sys.modules["flame"] = fake
 
-from flame_io_gen import net, providers                       # noqa: E402
+from flame_io_gen import net, providers
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from fake_venice import MP4, ENUM, State, serve              # noqa: E402
+from fake_venice import MP4, ENUM, State, serve
 
 FAILS = []
 def check(label, cond, detail=""):

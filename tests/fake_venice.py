@@ -1,12 +1,9 @@
-"""A local stand-in for api.venice.ai that behaves as docs.venice.ai specifies
-and replies to bad requests with bodies copied verbatim from real failures."""
 import json, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MP4 = b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00" + b"v" * 20000
 ENUM = {f"{n}s" for n in range(1, 46)} | {"60s", "-1", "1 gen", "auto", "Auto"}
 
-# Verbatim from error logs on the Flame box.
 ASPECT = {"details": {"_errors": [], "aspect_ratio": {"_errors": [
             "This model does not support aspect_ratio"]}},
           "error": "Invalid request parameters",
@@ -28,7 +25,7 @@ class State:
     def __init__(self, **kw):
         self.polls_before_done = 3
         self.use_download_url = False
-        self.fail_polls = 0            # 503s before answering
+        self.fail_polls = 0
         self.reject_422 = False
         self.queue_bodies = []
         self.polls = 0

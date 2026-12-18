@@ -1,32 +1,17 @@
-"""Flame API compatibility layer.
-
-Target: Flame 2027.2. Nothing here is pinned to a version number — the running
-version is read at runtime and everything keys off that.
-
-Why this file exists: Autodesk's Python API reference is not published in a
-form that can be checked from outside a Flame install, and the names drift
-between releases. So nothing here hardcodes a single call. Every function
-tries the documented name first, then known alternates, then degrades to
-something harmless. `probe()` reports exactly what resolved on this machine,
-which is what the "Run Self Test" menu item prints.
-
-Rule for anything added here: never raise into Flame's UI thread. A hook that
-throws on load can get the whole package ignored.
-"""
+"""Flame API compatibility layer."""
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "eef6796 (2026-12-18)"          # replaced at commit time; see tools/stamp.py
+BUILD = "6f8ee25 (2026-12-18)"
 
 try:
     import flame
-except ImportError:          # importable outside Flame for testing
+except ImportError:
     flame = None
 
 
-# --- version ------------------------------------------------------------
 def version() -> tuple[int, int, int]:
-    """(major, minor, patch). (0,0,0) when it cannot be determined."""
+    """(major, minor, patch)."""
     if flame is None:
         return (0, 0, 0)
     for getter in ("get_version", "get_version_major"):
@@ -48,7 +33,7 @@ def version() -> tuple[int, int, int]:
                 nums.append(int(digits) if digits else 0)
             while len(nums) < 3:
                 nums.append(0)
-            return tuple(nums[:3])            # type: ignore[return-value]
+            return tuple(nums[:3])
         except Exception:
             continue
     return (0, 0, 0)
@@ -59,18 +44,12 @@ def at_least(major: int, minor: int = 0) -> bool:
     return v[0] > major or (v[0] == major and v[1] >= minor)
 
 
-# --- threads --------------------------------------------------------------
-# Flame's UI, Qt and the macOS main menu may only be touched from the main
-# thread. Doing otherwise does not raise a Python error — it aborts the whole
-# application with NSInternalInconsistencyException and the artist loses their
-# session. Anything that can reach the UI goes through on_main_thread.
 def is_main_thread() -> bool:
     return threading.current_thread() is threading.main_thread()
 
 
-# --- talking to the artist ----------------------------------------------
 def notify(message: str, kind: str = "info", seconds: int = 6) -> None:
-    """Status line in Flame's console. Never raises, always main-thread."""
+    """Status line in Flame's console."""
     print(f"[flame-io-gen] {message}")
 
     def _show():
@@ -89,9 +68,7 @@ def notify(message: str, kind: str = "info", seconds: int = 6) -> None:
 
 
 def on_main_thread(fn) -> None:
-    """Run fn on Flame's main thread. Touching Flame from a worker thread is
-    the quickest way to crash the application, so every import and UI call
-    from the job thread goes through here."""
+    """Run fn on Flame's main thread."""
     sched = getattr(flame, "schedule_idle_event", None)
     if callable(sched):
         try:
@@ -99,14 +76,9 @@ def on_main_thread(fn) -> None:
             return
         except Exception:
             pass
-    fn()                                       # outside Flame, or no scheduler
+    fn()
 
 
-# --- export --------------------------------------------------------------
-# Preset layout moves between releases, so we search rather than hardcode, and
-# we rank what we find. Flame's preset folder is full of broadcast-delivery
-# presets — interlaced, resolution-locked, low bitrate — and the first match
-# alphabetically is usually the worst possible thing to feed a vision model.
 _INTERLACED = ("1080i", "720i", "576i", "480i", "interlac")
 _LOCKED_RES = ("1080", "720", "576", "480", "2048", "3840", "4096", "2160")
 
@@ -117,7 +89,7 @@ def _version_tag() -> str:
 
 
 def _preset_text(path: str) -> str:
-    """The preset's own XML, lowercased. Cheap: these files are small."""
+    """The preset's own XML, lowercased."""
     try:
         if os.path.getsize(path) > 400_000:
             return ""
@@ -127,17 +99,6 @@ def _preset_text(path: str) -> str:
         return ""
 
 
-# Scoring is based on a real listing from a 2027.2 box. What matters is the
-# encoder profile the preset points at, not its name:
-#
-#   HIGH / default.cdxprof, MAIN / *_apple_*   consumer device profiles,
-#                                              permissive about frame rate
-#   hdtv_*_*mbits                              AVCHD — fixed rate/size table
-#   p2_*, *intra*, *class_*, rp2027, LongG     broadcast acquisition codecs,
-#                                              constrained and 100 Mbps+
-#
-# A Panasonic AVC-Ultra preset exports a 26 MB file for two seconds and still
-# refuses some frame rates, which is the worst of both.
 _PERMISSIVE = ("default.cdxprof", "_apple_", ">high<", "profile>high",
                "main_apple", "high_apple")
 _CONSTRAINED = ("avchd", "baseline_rim", "p2_", "intra", "long_gop", "longg",
@@ -152,7 +113,7 @@ def _version_tag() -> str:
 
 
 def _preset_text(path: str) -> str:
-    """The preset's own XML, lowercased. Cheap: these files are small."""
+    """The preset's own XML, lowercased."""
     try:
         if os.path.getsize(path) > 400_000:
             return ""
@@ -162,16 +123,12 @@ def _preset_text(path: str) -> str:
         return ""
 
 
-# Flame stores the real encoder profile in a .cdxprof the preset only points
-# at, so the preset XML can contain no hint of AVCHD while using it. These
-# profile names are the ones that carry a fixed frame-rate/resolution table.
 _CONSTRAINED_PROFILES = ("avchd", "baseline_rim", "blu-ray", "bluray",
                          "xdcam", "avc-intra", "avcintra", "dvcpro")
 
 
 def _score_preset(path: str) -> int:
-    """Higher is better. Wanted: an unconstrained H.264 device profile at a
-    sane raster, progressive, small enough to upload."""
+    """Higher is better."""
     name = os.path.basename(path).lower()
     body = _preset_text(path)
     haystack = name + " " + body
@@ -183,28 +140,26 @@ def _score_preset(path: str) -> int:
     if not is_h264 and not other_codec:
         return -1000
 
-    # Non-H.264 only after every H.264 preset: it exports fine but is far too
-    # large to send without a re-encoder, which a locked-down box may lack.
     score = 0 if is_h264 else -900
 
     if any(marker in haystack for marker in _PERMISSIVE):
-        score += 600            # accepts ordinary frame rates, modest bitrate
+        score += 600
     if any(marker in haystack for marker in _CONSTRAINED):
-        score -= 800            # fixed frame-rate tables, or 100 Mbps+
+        score -= 800
     if any(i in name for i in _INTERLACED):
         score -= 500
     if any(r in name for r in _BIG_RASTER):
-        score -= 300            # the services cap at 1080p anyway
+        score -= 300
 
     tag = _version_tag()
     if tag:
         if f"/{tag}" in path or f"/{tag}." in path:
             score += 1000
         elif "/presets/20" in path:
-            score -= 800        # another version's folder: Flame rejects it
+            score -= 800
 
     if path.lower().endswith(".xml") and "/mp4/" in path.lower():
-        score += 100            # an .mp4 is what every service wants
+        score += 100
 
     if "proxy" in name or "thumbnail" in name:
         score -= 300
@@ -245,7 +200,6 @@ def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
             continue
         seen_roots.add(root)
         for path in glob.glob(os.path.join(root, "**", "*.xml"), recursive=True):
-            # Skip obvious non-movie presets before reading anything.
             low = path.lower()
             if "movie" not in low and "quicktime" not in low and "mp4" not in low:
                 continue
@@ -257,17 +211,11 @@ def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
     return out[:limit] if limit else out
 
 
-PIN_FLOOR = 500          # below this a pinned preset is not worth keeping
+PIN_FLOOR = 500
 
 
 def pin_is_sane(path: str) -> tuple[bool, str]:
-    """Whether a pinned preset still deserves to be pinned.
-
-    A pin is set automatically by whichever preset first produced a file, and
-    an early version of the ranking pinned a Panasonic broadcast codec that
-    writes 26 MB for two seconds. A pin that now scores badly is dropped
-    rather than honoured forever.
-    """
+    """Whether a pinned preset still deserves to be pinned."""
     if not path:
         return True, ""
     if not os.path.isfile(path):
@@ -302,15 +250,11 @@ def find_movie_preset() -> str | None:
 
 
 def exportable_sources(clip) -> list:
-    """PyExporter wants a PyClip. A Batch selection is a PyClipNode and a
-    timeline selection a PySegment, neither of which it accepts, so unwrap to
-    whatever PyClip they carry. Returns (label, object) pairs, best first."""
+    """PyExporter wants a PyClip."""
     import inspect
     out = [("self", clip)]
     for attr in ("clip", "media", "sequence"):
         val = getattr(clip, attr, None)
-        # skip only bound methods and functions; a Flame object is neither,
-        # and a blanket callable() check would drop legitimate wrappers
         if val is None or inspect.isroutine(val):
             continue
         out.append((attr, val))
@@ -330,9 +274,6 @@ def exportable_sources(clip) -> list:
     return uniq
 
 
-# Flame's exporter pops modal dialogs ("Directory Creation Failed",
-# overwrite warnings) that block a background job and alarm the artist. The
-# attribute names differ between releases, so set whatever exists.
 _EXPORTER_FLAGS = {
     "foreground": True,
     "warn_on_overwrite": False,
@@ -355,26 +296,18 @@ def _configure_exporter(exporter) -> list[str]:
 
 
 def exporter_attributes() -> list[str]:
-    """Public attribute names on PyExporter, for the self test — the names
-    are undocumented and move between releases."""
     try:
         return sorted(a for a in dir(flame.PyExporter()) if not a.startswith("_"))
     except Exception:
         return []
 
 
-# --- preset introspection -------------------------------------------------
-# Presets are read, never rewritten. An earlier version flattened anything
-# whose tag looked path-like, which emptied rootPath and pathSuffix — the
-# preset's pointer to its own codec profile (.cdxprof) — and produced a
-# zero-byte export. Read only.
 _PATTERN_HINTS = ("namepattern", "pathpattern", "destination", "nameprefix",
                   "filename")
 
 
 def preset_codec(path: str) -> str:
-    """Codec and profile as the preset states them, including the profile it
-    only points at by filename. Used by the preset listing."""
+    """Codec and profile as the preset states them, including the profile it only points at by filename."""
     body = _preset_text(path)
     if not body:
         return "unreadable"
@@ -387,7 +320,6 @@ def preset_codec(path: str) -> str:
     for profile in _CONSTRAINED_PROFILES + ("high", "main", "baseline"):
         if profile in body:
             bits.append(profile.upper())
-    # The real encoder profile usually lives in a .cdxprof the preset names.
     for marker in (".cdxprof",):
         at = body.find(marker)
         if at > 0:
@@ -398,8 +330,7 @@ def preset_codec(path: str) -> str:
 
 
 def preset_patterns(path: str) -> list[tuple[str, str]]:
-    """(tag, text) for elements that look like output naming, for the export
-    test. Informational only."""
+    """(tag, text) for elements that look like output naming, for the export test."""
     import xml.etree.ElementTree as ET
     out = []
     try:
@@ -425,13 +356,7 @@ def _movies_in(out_dir: str) -> set[str]:
 
 
 def playable(path: str) -> tuple[bool, str]:
-    """Whether a file Flame left behind is actually a usable movie.
-
-    Flame can fail an export and still leave a stub on disk. Treating the
-    file's existence as success meant a broken clip was uploaded to the
-    service, which then rejected it with an error about its own request —
-    sending the investigation to the wrong system entirely.
-    """
+    """Whether a file Flame left behind is actually a usable movie."""
     try:
         size = os.path.getsize(path)
     except OSError as exc:
@@ -448,21 +373,53 @@ def playable(path: str) -> tuple[bool, str]:
     return True, f"{size / 1e6:.1f} MB"
 
 
+def _set_mark(obj, name, frame):
+    for value in (lambda: flame.PyTime(frame), lambda: frame):
+        try:
+            setattr(obj, name, value())
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _raw(value):
+    getter = getattr(value, "get_value", None)
+    if callable(getter):
+        try:
+            return getter()
+        except Exception:
+            pass
+    return value
+
+
+def apply_marks(clip, first: int, last: int):
+    """Set in/out marks for frames first..last (1-based, inclusive) on every PyClip the selection carries."""
+    saved = []
+    for _, source in exportable_sources(clip):
+        if not (hasattr(source, "in_mark") and hasattr(source, "out_mark")):
+            continue
+        base = int(_to_number(_raw(getattr(source, "start_frame", None)), 1))
+        old = (_raw(getattr(source, "in_mark", None)),
+               _raw(getattr(source, "out_mark", None)))
+        if (_set_mark(source, "in_mark", base + first - 1)
+                and _set_mark(source, "out_mark", base + last)):
+            saved.append((source, old))
+
+    def restore():
+        for source, (old_in, old_out) in saved:
+            for name, value in (("in_mark", old_in), ("out_mark", old_out)):
+                try:
+                    setattr(source, name, value)
+                except Exception:
+                    pass
+    return restore, bool(saved)
+
+
 def export_clip(clip, out_dir: str, preset: str | None = None,
                 remembered: str | None = None, on_success=None,
-                pinned: bool = False) -> str:
-    """Export one clip to out_dir as a movie. Returns the written file path.
-
-    MUST run on Flame's main thread. The exporter raises a progress dialog,
-    which updates the macOS application menu; from a worker thread that is an
-    'API misuse' NSException and Flame aborts with SIGABRT, losing the
-    artist's session. Calling this off the main thread is refused outright
-    rather than risking that.
-
-    Flame answers "Wrong input type. Check values property for help." for both
-    a source it will not take and a preset from another version's folder, so
-    on failure this reports exactly what it tried.
-    """
+                pinned: bool = False, marks: tuple | None = None) -> str:
+    """Export one clip to out_dir as a movie."""
     if flame is not None and not is_main_thread():
         raise RuntimeError(
             "export_clip must run on Flame's main thread — exporting from a "
@@ -478,36 +435,49 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
     if not os.path.isdir(out_dir):
         raise RuntimeError(f"Could not create the export folder: {out_dir}")
 
-    # Try the ranked presets in order. A box can carry several H.264 presets
-    # whose real encoder profile differs, and only some accept a given frame
-    # rate — a 24.000p plate is refused by every AVCHD profile at any
-    # resolution. Stopping at the first preset would strand the job.
     presets = [preset]
     if not pinned:
         for _, candidate in rank_presets(8):
             if candidate not in presets:
                 presets.append(candidate)
-    # Pinned means pinned: one preset, one attempt, no dialogs from the walk.
 
     wraps = {"single": lambda c: c, "list": lambda c: [c]}
     combos = [(src_label, src, w_label)
               for src_label, src in exportable_sources(clip)
               for w_label in ("single", "list")]
 
-    # A combination that worked before goes first, and on success we stop.
-    # Each failed attempt can raise its own modal in Flame, so the fewer
-    # attempts the better once the right one is known.
     if remembered:
         combos.sort(key=lambda c: f"{c[0]}|{c[2]}" != remembered)
 
+    restore = None
+    if marks:
+        restore, applied = apply_marks(clip, marks[0], marks[1])
+        if not applied:
+            raise RuntimeError(
+                "This Flame would not accept In/Out marks on the clip. Set "
+                "In and Out to the full clip to send all of it.")
+    try:
+        return _export_walk(presets, combos, wraps, out_dir, on_success,
+                            bool(marks))
+    finally:
+        if restore:
+            restore()
+
+
+def _export_walk(presets, combos, wraps, out_dir, on_success, between_marks):
     attempts: list[str] = []
     for use_preset in presets:
         tag = os.path.basename(use_preset)
         for src_label, source, w_label in combos:
             kind = type(source).__name__
-            before = _movies_in(out_dir)      # only judge files this attempt made
+            before = _movies_in(out_dir)
             exporter = flame.PyExporter()
             _configure_exporter(exporter)
+            if between_marks:
+                try:
+                    exporter.export_between_marks = True
+                except Exception:
+                    pass
             failed = None
             try:
                 exporter.export(wraps[w_label](source), use_preset, out_dir)
@@ -536,8 +506,7 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
                 if ("unsupported combination" in low
                         or "cannot export clip" in low
                         or "unsupported" in low):
-                    break          # the preset is wrong, not the source: each
-                                   # retry only raises another modal
+                    break
             elif not fresh:
                 attempts.append(f"  [{tag}] {src_label} ({kind}) as {w_label}: "
                                 "returned, but wrote no movie")
@@ -553,7 +522,6 @@ def export_clip(clip, out_dir: str, preset: str | None = None,
         "Settings.")
 
 
-# --- clip metadata --------------------------------------------------------
 def _first_attr(obj, names, default=None):
     for n in names:
         if not hasattr(obj, n):
@@ -598,10 +566,8 @@ def clip_info(clip) -> dict:
     }
 
 
-# --- import back into Batch ----------------------------------------------
 def plain(value) -> str:
-    """Text of a Flame attribute. str() on a PyAttribute keeps the quotes —
-    "'Schematic Reel 1'" — which then matches no reel by name."""
+    """Text of a Flame attribute."""
     getter = getattr(value, "get_value", None)
     if callable(getter):
         try:
@@ -619,8 +585,7 @@ def safe_name(label: str, limit: int = 96) -> str:
 
 
 def _batch_reel_names(batch) -> list[str]:
-    """Schematic reels only. import_clip takes those by name; a shelf reel
-    such as 'Batch Renders' answers "Could not find the specified Reel"."""
+    """Schematic reels only."""
     names: list[str] = []
     try:
         for reel in (getattr(batch, "reels", None) or []):
@@ -637,12 +602,7 @@ _NO_CLIP = ("no clip to import", "no clip", "unsupported", "cannot read",
 
 
 def _import_file(path: str, label: str) -> tuple[bool, str, list[str], bool]:
-    """One file, every destination. Returns (ok, message, tried, unreadable).
-
-    `unreadable` means Flame looked inside the file and found no clip — a
-    verdict on the file, not on the destination, so asking every other reel
-    the same question only adds noise and the caller should convert instead.
-    """
+    """One file, every destination."""
     tried: list[str] = []
     unreadable = False
     batch = getattr(flame, "batch", None)
@@ -672,8 +632,6 @@ def _import_file(path: str, label: str) -> tuple[bool, str, list[str], bool]:
                 pass
             return True, f"imported into Batch reel '{reel_name}' as {label}", tried, False
 
-        # Only make a reel when the Batch truly has none; an empty new reel
-        # beside existing ones helps nobody.
         creator = getattr(batch, "create_reel", None)
         if not existing and not unreadable and callable(creator):
             try:
@@ -724,16 +682,13 @@ def _import_file(path: str, label: str) -> tuple[bool, str, list[str], bool]:
                               f"{label}"), tried, False
             tried.append(f"{where}: returned nothing")
             empties += 1
-            if empties >= 2:           # the file, not the destination
+            if empties >= 2:
                 return False, "", tried, True
     return False, "", tried, unreadable
 
 
 def _staging_dirs() -> list[str]:
-    """Places outside the artist's protected home folders. On macOS, Documents
-    and Desktop are privacy-protected per application, and Flame reads media
-    through helper services that may not be allowed in even when Python is —
-    the folder then simply does not exist as far as Flame is concerned."""
+    """Places outside the artist's protected home folders."""
     out = []
     for base in ("/Users/Shared", "/var/tmp", "/tmp"):
         if not os.path.isdir(base):
@@ -751,13 +706,7 @@ def _staging_dirs() -> list[str]:
 
 
 def import_result(path: str, label: str) -> tuple[bool, str]:
-    """Bring a finished file into Flame. MUST run on the main thread.
-
-    The file is tried as it came. If Flame finds no clip in it — its movie
-    reader is stricter than a desktop player's — the file is rewritten as
-    ProRes in a QuickTime MOV and tried again. The message always says what
-    was in the file, what was tried, and where the file is.
-    """
+    """Bring a finished file into Flame."""
     try:
         from . import transcode
     except ImportError:
@@ -772,7 +721,6 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
 
     notes = [f"as delivered ({what}):"] + [f"  {t}" for t in tried]
 
-    # Same file, from a folder Flame is sure to be able to see.
     import shutil
     source = path
     src = os.path.abspath(path)
@@ -780,8 +728,9 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
     for folder in _staging_dirs():
         if src.startswith(folder + os.sep):
             continue
-        staged = os.path.join(folder, f"{job}_{os.path.basename(src)}")
+        staged = os.path.join(folder, job, os.path.basename(src))
         try:
+            os.makedirs(os.path.dirname(staged), exist_ok=True)
             shutil.copyfile(src, staged)
         except OSError as exc:
             notes.append(f"copy to {folder}: {exc}")
@@ -792,13 +741,14 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
                           f"{os.path.dirname(src)}; set Output folder to "
                           f"{folder} in Settings)")
         notes += [f"copied to {staged}:"] + [f"  {t}" for t in tried2]
-        source = staged                  # convert next to a visible copy
+        source = staged
         break
 
     converted, how = transcode.for_flame(source)
     notes += [f"  {h}" for h in how]
     if converted:
-        ok, message, tried2, _ = _import_file(str(converted), label)
+        ok, message, tried2, _ = _import_file(
+            str(converted), safe_name(converted.stem))
         if ok:
             return True, message + " (converted to ProRes — Flame could not read the original)"
         notes += [f"converted ({transcode.describe(converted)}):"]
@@ -806,7 +756,7 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
 
     for leftover in {source, str(converted) if converted else source} - {path}:
         try:
-            os.remove(leftover)          # no strays outside the job folder
+            os.remove(leftover)
         except OSError:
             pass
     return False, ("could not import it automatically.\n\nThe finished file "
@@ -815,8 +765,7 @@ def import_result(path: str, label: str) -> tuple[bool, str]:
 
 
 def import_to_batch(path: str, label: str, on_done=None) -> None:
-    """Schedule import_result on Flame's main thread and report the outcome
-    where the artist will see it."""
+    """Schedule import_result on Flame's main thread and report the outcome where the artist will see it."""
     def _do():
         try:
             ok, message = import_result(path, label)
@@ -831,7 +780,7 @@ def import_to_batch(path: str, label: str, on_done=None) -> None:
                 on_done(ok, message)
             except Exception:
                 pass
-        if not ok:                      # never leave the artist guessing
+        if not ok:
             try:
                 try:
                     from . import dialog
@@ -878,12 +827,8 @@ def probe(clip=None) -> str:
         ok, where = transcode.available()
         lines.append(f"ffmpeg             : {where}")
         if not ok:
-            lines.append("  REQUIRED: Flame's H.264 presets may refuse this")
-            lines.append("  plate's frame rate, in which case the export is")
-            lines.append("  ProRes and must be re-encoded before upload.")
-            lines.append("  Install with: brew install ffmpeg")
-            for place in transcode.searched():
-                lines.append(f"    looked in {place}")
+            lines.append("  optional: only used when an export is over the")
+            lines.append("  service's upload limit")
     except Exception as exc:
         lines.append(f"ffmpeg             : unknown ({exc})")
 
@@ -920,6 +865,11 @@ def probe(clip=None) -> str:
                                "bit_depth", "ratio", "name")
                    if hasattr(clip, a)]
         lines.append(f"  attrs present    : {', '.join(present) or 'none'}")
+        for label, source in exportable_sources(clip):
+            marks = ", ".join(
+                f"{a}={plain(getattr(source, a, 'absent'))}"
+                for a in ("in_mark", "out_mark", "start_frame"))
+            lines.append(f"  marks ({label:<8}) : {marks}")
 
     lines.append("=" * 48)
     return "\n".join(lines)

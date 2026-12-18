@@ -1,14 +1,4 @@
-"""Normalise whatever Flame exported into something a service will accept.
-
-Flame's H.264 presets on a given box may all use constrained delivery
-profiles (AVCHD and friends) that refuse ordinary frame rates such as
-24.000p. The workaround is to let Flame write a format it can always produce
-— ProRes — and re-encode here. A 2-second 1080p ProRes MOV is around 26 MB,
-which the services reject; the same clip as H.264 is a couple of MB.
-
-ffmpeg does the work. When it is missing the original file is passed through
-unchanged, with a reason the caller can show.
-"""
+"""Normalise whatever Flame exported into something a service will accept."""
 from __future__ import annotations
 import os
 import pathlib
@@ -18,8 +8,6 @@ import subprocess
 _CANDIDATES = (
     "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg",
     "/opt/local/bin/ffmpeg", "/sw/bin/ffmpeg",
-    # Flame ships its own media tooling, and artists often keep a build in
-    # their home directory.
     "/opt/Autodesk/io/bin/ffmpeg", "/opt/Autodesk/mediaconverter/ffmpeg",
     os.path.expanduser("~/ffmpeg/ffmpeg"), os.path.expanduser("~/bin/ffmpeg"),
     "/Applications/ffmpeg", "/usr/local/opt/ffmpeg/bin/ffmpeg",
@@ -68,25 +56,14 @@ def target_height(resolution, source_height: int) -> int | None:
 
 
 def needed(src, budget_mb: float) -> tuple[bool, float]:
-    """Whether the export must be re-encoded to fit the service's limit.
-
-    base64 inflates by about a third, so the file itself has to sit under
-    roughly three quarters of the service's byte limit.
-    """
+    """Whether the export must be re-encoded to fit the service's limit."""
     size_mb = pathlib.Path(src).stat().st_size / 1e6
     return size_mb > budget_mb * 0.72, size_mb
 
 
 def to_h264(src, dest, resolution=None, source_height: int = 1080,
             crf: int = 20, on_status=None) -> tuple[pathlib.Path, str]:
-    """Re-encode to H.264 in MP4. Returns (path, note).
-
-    Only called when the export is too large to send as it stands — a Flame
-    H.264 export of a couple of megabytes goes straight out untouched, which
-    is the normal path and needs no ffmpeg at all.
-
-    Audio is dropped: none of these models use it and it only adds bytes.
-    """
+    """Re-encode to H.264 in MP4."""
     src = pathlib.Path(src)
     dest = pathlib.Path(dest)
     before = src.stat().st_size / 1e6
@@ -105,7 +82,6 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
     cmd = [exe, "-y", "-loglevel", "error", "-i", str(src), "-an"]
     height = target_height(resolution, source_height)
     if height:
-        # -2 keeps the width even, which H.264 requires.
         cmd += ["-vf", f"scale=-2:{height}"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
             "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dest)]
@@ -127,12 +103,6 @@ def to_h264(src, dest, resolution=None, source_height: int = 1080,
                   + (f" at {height}p" if height else ""))
 
 
-# --- making a service's result readable by Flame ----------------------------
-# Flame answered "No clip to import" for a perfectly playable MP4 that came
-# back from a service. Its movie reader is stricter than a desktop player:
-# fragmented MP4 and newer codecs are the usual reasons. So the result can be
-# described (what is actually in the file) and, when Flame refuses it,
-# rewritten as ProRes in a QuickTime MOV — the format Flame is surest of.
 _CODECS = {"avc1": "H.264", "avc3": "H.264", "hvc1": "HEVC", "hev1": "HEVC",
            "av01": "AV1", "vp09": "VP9", "vp08": "VP8", "mp4v": "MPEG-4",
            "apch": "ProRes 422 HQ", "apcn": "ProRes 422", "apcs": "ProRes LT",
@@ -158,8 +128,7 @@ def _boxes(data: bytes, start: int, end: int):
 
 
 def inspect(path) -> dict:
-    """What is in an MP4/MOV: brand, video codec, and whether it is
-    fragmented. Never raises; unknowns are reported as such."""
+    """What is in an MP4/MOV: brand, video codec, and whether it is fragmented."""
     info = {"brand": "?", "codec": "?", "codec_tag": "?", "fragmented": False,
             "size_mb": 0.0}
     try:
@@ -172,9 +141,7 @@ def inspect(path) -> dict:
     def walk(start, end, in_video):
         handler = in_video
         children = list(_boxes(data, start, end))
-        for kind, a, b in children:          # the handler says what a trak is
-            # QuickTime adds a second, data-handler hdlr ("dhlr") inside minf;
-            # only the media handler says whether this is the video track.
+        for kind, a, b in children:
             if kind == b"hdlr" and b - a >= 12 and data[a + 4:a + 8] != b"dhlr":
                 handler = data[a + 8:a + 12] == b"vide"
         for kind, a, b in children:
@@ -194,6 +161,28 @@ def inspect(path) -> dict:
     except Exception as exc:
         info["error"] = str(exc)
     return info
+
+
+def duration(path) -> float | None:
+    """Length of an MP4/MOV in seconds, from its movie header."""
+    try:
+        data = pathlib.Path(path).read_bytes()
+        for kind, a, b in _boxes(data, 0, len(data)):
+            if kind != b"moov":
+                continue
+            for k2, a2, b2 in _boxes(data, a, b):
+                if k2 != b"mvhd":
+                    continue
+                if data[a2] == 1:
+                    scale = int.from_bytes(data[a2 + 20:a2 + 24], "big")
+                    length = int.from_bytes(data[a2 + 24:a2 + 32], "big")
+                else:
+                    scale = int.from_bytes(data[a2 + 12:a2 + 16], "big")
+                    length = int.from_bytes(data[a2 + 16:a2 + 20], "big")
+                return length / scale if scale else None
+    except Exception:
+        pass
+    return None
 
 
 def describe(path) -> str:
@@ -217,15 +206,13 @@ _AV_PRESETS = ("PresetAppleProRes422LPCM", "PresetHighestQuality",
 
 
 def for_flame(src) -> tuple[pathlib.Path | None, list[str]]:
-    """Rewrite a result as a QuickTime MOV that Flame will read.
-
-    Returns (new_path or None, notes). ffmpeg is used when present; otherwise
-    macOS's own avconvert. Each attempt's own output is kept in the notes, so
-    a failure explains itself.
-    """
+    """Rewrite a result as a QuickTime MOV that Flame will read."""
     src = pathlib.Path(src)
     notes: list[str] = []
-    dest = src.with_name(src.stem + "_flame.mov")
+    tag = "_ai-gen_"
+    stem = (src.stem.replace(tag, tag + "prores_", 1) if tag in src.stem
+            else src.stem + tag + "prores")
+    dest = src.with_name(stem + ".mov")
 
     def good(path):
         return path.exists() and path.stat().st_size > 4096

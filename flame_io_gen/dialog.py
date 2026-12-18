@@ -1,17 +1,14 @@
-"""Options window. Flame ships PySide6 (2025+); falls back to PySide2."""
+"""Options window."""
 try:
     from PySide6 import QtWidgets, QtCore
 except ImportError:
     from PySide2 import QtWidgets, QtCore
 
-# PySide6 enums are strict: passing a bare int where Qt wants an enum raises
-# TypeError, and inside Flame that surfaces as the menu item doing nothing at
-# all. Resolve each one by name, with the PySide2 spelling as a fallback.
 def _enum(root, *path):
     obj = root
     for name in path:
         nxt = getattr(obj, name, None)
-        if nxt is None:                  # PySide2 flattens these onto the class
+        if nxt is None:
             return getattr(root, path[-1])
         obj = nxt
     return obj
@@ -26,7 +23,7 @@ _ACTIONROLE = _enum(QtWidgets.QDialogButtonBox, "ButtonRole", "ActionRole")
 try:
     from . import models as M
     from . import compat
-except ImportError:            # Flame imported this file as a loose module
+except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import models as M
@@ -41,7 +38,7 @@ class OptionsDialog(QtWidgets.QDialog):
     def __init__(self, clip, providers, cfg):
         super().__init__(); self.setWindowTitle("Edit with AI"); self.resize(520, 460)
         self.providers, self.cfg, self.m = providers, cfg, {}
-        info = compat.clip_info(clip)                 # version-tolerant probing
+        info = compat.clip_info(clip)
         self.w, self.h = info["width"], info["height"]
         self.fps = info["fps"]
         self.n = max(1, info["frames"])
@@ -54,8 +51,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self.model = QtWidgets.QComboBox(); L.addRow("Model", self.model)
         self.res = QtWidgets.QComboBox(); L.addRow("Output", self.res)
 
-        # Venice takes the plate inline as base64, so a long or large range
-        # can exceed the service's limit. Raw sends it regardless.
         self.raw = QtWidgets.QCheckBox("Raw — send uncapped")
         self.raw.setToolTip(
             "Skip the encoded-size cap and send the clip as-is. The service "
@@ -99,7 +94,6 @@ class OptionsDialog(QtWidgets.QDialog):
         self.fmt.setVisible(bool(fm))
         self.fmt_label.setVisible(bool(fm))
 
-        # Raw only matters where the plate travels inline.
         inline = key == "venice"
         self.raw.setVisible(inline)
         self.raw_label.setVisible(inline)
@@ -109,12 +103,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self._model_changed()
 
     def _fill_models(self):
-        """Flat list, vendor first in each label.
-
-        Disabled header rows closed the popup the instant it opened inside
-        Flame, so the hierarchy is carried in the text instead: every row is
-        selectable and the list still reads Vendor > Model.
-        """
+        """Flat list, vendor first in each label."""
         self.model.blockSignals(True)
         self.model.clear()
 
@@ -135,7 +124,6 @@ class OptionsDialog(QtWidgets.QDialog):
         for _, _, label, mid in sorted(rows):
             self.model.addItem(label, mid)
 
-        # Long lists need to scroll rather than run off the screen.
         self.model.setMaxVisibleItems(20)
 
         remembered = self.model.findData(self.cfg.get("default_model") or "")
@@ -154,15 +142,13 @@ class OptionsDialog(QtWidgets.QDialog):
     def _refresh(self):
         if self.model.currentData() is None: return
         spec = dict(self.m[self.model.currentData()])
-        if spec.get("fps") is None:  # Runway keeps source fps, capped
+        if spec.get("fps") is None:
             spec["fps"] = min(self.fps, spec.get("max_fps", self.fps))
         res = self.res.currentText()
         if res == "source": res = {2160: "4k", 1080: "1080p", 720: "720p"}.get(self.h, "1080p")
         frames = self.outf.value() - self.inf.value() + 1
         rows = M.preflight(self.w, self.h, self.fps, frames, spec, res)
 
-        # Venice sends the plate inline as base64, so the encoded size is a
-        # real limit and belongs in the panel beside the others.
         if self.service.currentData() == "venice":
             est = M.encoded_estimate_mb(self.w, self.h, frames / max(self.fps, 1))
             cap = float(self.cfg.get("venice_max_mb", 25))
@@ -188,7 +174,7 @@ class OptionsDialog(QtWidgets.QDialog):
         if SettingsDialog(self.cfg).exec() != _ACCEPTED:
             return
         config.save(self.cfg)
-        self._service_changed()        # a new key may reveal more models
+        self._service_changed()
 
     def _browse(self):
         picked = QtWidgets.QFileDialog.getExistingDirectory(
@@ -206,16 +192,16 @@ class OptionsDialog(QtWidgets.QDialog):
                 "service": self.service.currentData(), "w": self.w, "h": self.h,
                 "raw": self.raw.isChecked(),
                 "work_dir": self.save_to.text().strip(),
+                "frames": self.n,
                 "seconds": frames / max(self.fps, 1),
                 "out_format": self.fmt.currentData() if self.fmt.isVisible() else None,
                 "resolution": self.res.currentText(), "in": self.inf.value(), "out": self.outf.value()}
 
 
 def build_report(text):
-    """The report window, not yet shown. Split out from show_report so tests
-    can build it without blocking on a modal exec()."""
+    """The report window, not yet shown."""
     d = QtWidgets.QDialog()
-    try:   # let Qt free it rather than leaving it for interpreter shutdown
+    try:
         d.setAttribute(_enum(QtCore.Qt, "WidgetAttribute",
                              "WA_DeleteOnClose"), True)
     except Exception:
@@ -240,8 +226,7 @@ def show_report(text):
 
 
 class SettingsDialog(QtWidgets.QDialog):
-    """API keys and the export preset override, written to
-    ~/.config/flame-io-gen/config.json (mode 600)."""
+    """API keys and the export preset override, written to ~/.config/flame-io-gen/config.json (mode 600)."""
 
     def __init__(self, cfg):
         super().__init__()
@@ -307,8 +292,8 @@ class SettingsDialog(QtWidgets.QDialog):
         work = self.work.text().strip()
         if work and work != self.cfg.get("work_dir"):
             self.cfg["work_dir"] = work
-            self.cfg["export_combo"] = ""   # re-probe in the new location
-        try:                       # a new bundle must take effect at once
+            self.cfg["export_combo"] = ""
+        try:
             from . import net
         except ImportError:
             import net

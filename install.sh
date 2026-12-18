@@ -1,33 +1,12 @@
 #!/usr/bin/env bash
-# flame-io-gen installer — no admin rights needed.
-#
-#   curl -fsSL https://raw.githubusercontent.com/thinkcraftcode/flame-io-gen/main/install.sh | bash
-#
-# or from a clone:
-#
-#   git clone https://github.com/thinkcraftcode/flame-io-gen.git && cd flame-io-gen && ./install.sh
-#
-# Should the repo ever go private again, gh or a GITHUB_TOKEN still work:
-#
-#   GITHUB_TOKEN=ghp_xxx ./install.sh
-#
-# Installs into Flame's Python hook folder, which Flame reads without any root
-# access. Re-run it to update; it overwrites the package in place.
 set -euo pipefail
 
 PKG="flame_io_gen"
 HOOK="flame_io_gen_hook.py"     # must land at the top level of the hook folder
 REPO="https://github.com/thinkcraftcode/flame-io-gen"
 BRANCH="${BRANCH:-main}"
-# Flame's launch environment does not always export USER, and set -u turns
-# that into a crash before anything useful happens.
 WHO="${USER:-$(id -un)}"
 
-# --- find Flame's python hook folder -----------------------------------------
-# Same layout on both platforms: Flame Family installs under /opt/Autodesk on
-# macOS as well as Linux. /opt/Autodesk/shared/python is user-writable on a
-# normal install, so no sudo is needed; it is read for every installed version.
-# A per-user folder wins if this box has one.
 case "$(uname -s)" in
   Linux|Darwin)
     CANDIDATES=(
@@ -43,17 +22,12 @@ for c in "${CANDIDATES[@]}"; do
   if [ -d "$c" ] && [ -w "$c" ]; then DEST="$c"; break; fi
 done
 
-# Nothing writable found: fall back to a private folder and tell Flame about it.
 if [ -z "$DEST" ]; then
   DEST="${HOME}/.flame-python"
   mkdir -p "$DEST"
   FALLBACK=1
 fi
 
-# --- fetch ------------------------------------------------------------------
-# Order: a clone we are already sitting in, then an anonymous tarball (the
-# repo is public), then gh, then a token. The authenticated paths stay so this
-# keeps working if the repo is ever made private again.
 SRC=""
 if [ -d "$PKG" ]; then
   SRC="$(pwd)/$PKG"
@@ -92,13 +66,10 @@ MSG
   exit 1
 fi
 
-# --- install ----------------------------------------------------------------
 rm -rf "${DEST:?}/$PKG"
 cp -R "$SRC" "$DEST/$PKG"
 find "$DEST/$PKG" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
-# The hook entry point goes beside the package, not inside it: Flame only looks
-# for get_*_custom_ui_actions in .py files at the top level of this folder.
 HOOK_SRC="$(dirname "$SRC")/$HOOK"
 [ -f "$HOOK_SRC" ] || HOOK_SRC="$(find "$(dirname "$SRC")" -maxdepth 2 -name "$HOOK" 2>/dev/null | head -1)"
 if [ -n "$HOOK_SRC" ] && [ -f "$HOOK_SRC" ]; then

@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Stamp the current git describe into compat.BUILD, so the self test always
-names the code that is actually loaded. Run before committing."""
 import pathlib, re, subprocess
 
 root = pathlib.Path(__file__).resolve().parent.parent

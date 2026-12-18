@@ -1,21 +1,14 @@
-"""Offline checks — run without Flame, without network, without API keys.
-
-    python3 tests/test_offline.py
-
-Catches the dumb breakages (import errors, bad fallbacks, limits arithmetic)
-before the package ever reaches a Flame box.
-"""
+"""Offline checks — run without Flame, without network, without API keys."""
 import os, sys, types, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-# --- stub the flame module so the package imports off-box -------------------
 class _FakeClip:
     name = "A001_C003_plate"
     width, height = 3840, 2160
     frame_rate = "25 fps"
-    class duration:            # Flame wraps frame counts
+    class duration:
         frame = 432
 
 fake = types.ModuleType("flame")
@@ -23,7 +16,7 @@ fake.PyClip = _FakeClip
 fake.PyClipNode = _FakeClip
 sys.modules["flame"] = fake
 
-from flame_io_gen import compat, models                      # noqa: E402
+from flame_io_gen import compat, models
 
 FAILS = []
 def check(label, cond, detail=""):
@@ -62,7 +55,7 @@ check("nothing flagged when it all fits",
       not any(r[3] for r in same), str([r[3] for r in same]))
 
 print("\nproviders")
-from flame_io_gen.providers import PROVIDERS, DEFAULT       # noqa: E402
+from flame_io_gen.providers import PROVIDERS, DEFAULT
 check("venice is the default", DEFAULT == "venice", DEFAULT)
 check("google and runway are still available",
       {"google", "runway"} <= set(PROVIDERS), str(sorted(PROVIDERS)))
@@ -108,8 +101,6 @@ check("capability data can promote a model the id does not describe",
 
 print("\nthe service's validation reply is read in full")
 from flame_io_gen import net as _vnet
-# Verbatim from a failed job. Two messages for one field: keeping only the
-# last hid the one that explained the failure.
 _DUR = ('{"details":{"_errors":[],"duration":{"_errors":["duration must be a '
         'positive number (input video duration in seconds)","duration must '
         'not exceed 300 seconds for upscale models"]}},"error":"Invalid '
@@ -127,8 +118,6 @@ check("describe() names the field and reason",
       "duration:" in _e.describe() and "positive number" in _e.describe())
 check("a reply with no field detail falls back to its message",
       _vnet.HTTPError(500, "boom", "not json").describe() == "HTTP 500: boom")
-# The network path itself is covered by tests/test_venice_e2e.py and
-# tests/test_job_e2e.py, against a local server — never the live API.
 
 print("\nupload-size estimate drives the cap")
 est_720 = models.encoded_estimate_mb(1280, 720, 2)
@@ -139,7 +128,7 @@ check("base64 overhead is included", est_720 > 8 * 2 / 8, f"{est_720:.1f}")
 
 print("\nconfig")
 os.environ["FLAME_IOGEN_GOOGLE_KEY"] = "env-override"
-from flame_io_gen import config                              # noqa: E402
+from flame_io_gen import config
 check("env var overrides the file", config.load()["google_api_key"] == "env-override")
 del os.environ["FLAME_IOGEN_GOOGLE_KEY"]
 
@@ -159,10 +148,10 @@ check("running version's preset wins", cur > other, f"{cur} vs {other}")
 check("the mismatch penalty is decisive", cur - other >= 1000, str(cur - other))
 
 print("\nexport source unwrapping")
-class _Node:                      # what a Batch selection looks like
+class _Node:
     def __init__(self):
         self.name = "node"
-        self.clip = types.SimpleNamespace(name="inner")   # the PyClip inside
+        self.clip = types.SimpleNamespace(name="inner")
 cands = compat.exportable_sources(_Node())
 check("node itself is tried first",
       cands[0][0] == "self" and isinstance(cands[0][1], _Node))
@@ -479,7 +468,7 @@ check("notify from a worker is marshalled to the main thread",
       len(marshalled) == 1, str(len(marshalled)))
 
 print("\nhook registration — the thing that was silently failing")
-import importlib, subprocess                                  # noqa: E402
+import importlib, subprocess
 
 hook = importlib.import_module("flame_io_gen_hook")
 check("flame_io_gen_hook imports", hook is not None)
@@ -497,8 +486,6 @@ check("group is named AI", menu[0]["name"] == "AI", menu[0]["name"])
 acts = {a["name"]: a for a in menu[0]["actions"]}
 actions_mod = importlib.import_module("flame_io_gen.actions")
 
-# The bug this guards: an action was written, tested, and never added to the
-# menu, because the insertion was a string replace that silently missed.
 check("every action in the table is in the menu",
       {label for label, *_ in actions_mod._MENU} == set(acts),
       str(set(acts) ^ {label for label, *_ in actions_mod._MENU}))
@@ -521,8 +508,6 @@ check("actions.py does NOT define the hook names",
                         "get_media_panel_custom_ui_actions")))
 
 print("\nloose-module import — how Flame actually scans the folder")
-# Flame imports each .py it finds as a top-level module. Relative imports die
-# there, which is exactly what hid the menu. Each module must survive it.
 for mod in ("compat", "models", "client", "config", "net", "transcode",
             "providers", "actions"):
     r = subprocess.run(

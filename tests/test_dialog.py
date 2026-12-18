@@ -1,13 +1,4 @@
-"""Dialog smoke test — needs PySide6, runs headless.
-
-    pip install PySide6-Essentials
-    QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py
-
-This exists because a single bad enum (setTextFormat(1), legal in PySide2,
-a TypeError in PySide6) made "Edit with AI..." do nothing at all in Flame,
-with no error anywhere in the UI. Constructing the dialog off-box catches
-that class of bug in a second.
-"""
+"""Dialog smoke test — needs PySide6, runs headless."""
 import os, sys, types, pathlib
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -32,10 +23,9 @@ except ImportError:
 
 app = QtWidgets.QApplication(sys.argv)
 
-from flame_io_gen import config, dialog                        # noqa: E402
-from flame_io_gen.providers import PROVIDERS                   # noqa: E402
+from flame_io_gen import config, dialog
+from flame_io_gen.providers import PROVIDERS
 
-# Venice fetches its model list live; stub it so the grouping is testable.
 PROVIDERS["venice"].list_models = lambda key: {
     "seedance-2-0-video-to-video": {
         "label": "Seedance 2 0 Video To Video", "vendor": "ByteDance",
@@ -103,7 +93,7 @@ for i in range(d.service.count()):
         d.model.setCurrentIndex(j)
         mid = d.model.currentData()
         if mid is None:
-            continue                      # vendor header row, not a model
+            continue
         d._refresh()
         check(f"{svc}/{mid} refreshes", bool(d.limits.text()))
         want = not d.m[mid].get("no_prompt", False)
@@ -135,7 +125,7 @@ names = [b.text() for b in d.findChildren(QtWidgets.QPushButton)]
 check("Settings button on the main window", "Settings..." in names, str(names))
 
 print("\nself-test report window")
-rep = dialog.build_report("hello")      # built, not exec'd — exec would block
+rep = dialog.build_report("hello")
 check("report window builds", rep is not None)
 check("show_report still exists", callable(getattr(dialog, "show_report", None)))
 

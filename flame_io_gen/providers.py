@@ -1,10 +1,8 @@
-"""Service registry. Each provider exposes the same calls, so the dialog,
-limits panel and Batch import never change. Venice is the default: one key
-reaches most vendors' models, and its model list is fetched live."""
+"""Service registry."""
 import json, time, base64, pathlib, urllib.request
 try:
     from . import models as G, client as GC, net
-except ImportError:            # Flame imported this file as a loose module
+except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import models as G, client as GC
@@ -15,17 +13,16 @@ def _req(url, data=None, headers=None, method=None):
         body, _ = net.request(url, data=data, headers=headers, method=method)
         return body
     except net.HTTPError:
-        raise                      # keeps the service's field-level reply
+        raise
     except Exception as exc:
         raise RuntimeError(net.explain(exc)) from None
 
-# One rule for every service: status is checked, and shown, this often.
 POLL_SECONDS = 3
 
 class Google:
     """Gemini Omni video editing, via the Interactions API."""
     key_name, label = "google_api_key", "Google Gemini Omni"
-    max_upload_mb = 1900          # Files API, not inline
+    max_upload_mb = 1900
 
     def list_models(self, key):
         return G.list_models(key)
@@ -56,20 +53,16 @@ class Google:
 
 
 class Runway:
-    """Runway API. Edits come back at the clip's own resolution, max 1080p, same fps.
-    Input: 2-30 s, 30 fps or lower, under 16 MB when sent inline."""
+    """Runway API."""
     key_name, label = "runway_api_key", "Runway"
-    max_upload_mb = 16            # Runway's inline limit
+    max_upload_mb = 16
     API = "https://api.dev.runwayml.com/v1"
     MODELS = {
         "gen4_aleph": {"label": "Gen-4 Aleph", "max_seconds": 30, "min_seconds": 2,
                        "fps": None, "max_fps": 30, "resolutions": ["1080p"], "max_mb": 16},
-        # TODO(verify id): Aleph 2 is listed by resellers; confirm the official model id.
         "aleph2": {"label": "Aleph 2 (verify)", "max_seconds": 30, "min_seconds": 2,
                    "fps": None, "max_fps": 30, "resolutions": ["1080p"], "max_mb": 16},
     }
-    # Ruby: SDR -> 16-bit HDR. No prompt. Max/Enterprise plans only.
-    # TODO(verify): official endpoint + model id for conversion of an uploaded clip.
     RUBY = {"ruby": {"label": "Ruby — SDR to 16-bit HDR", "max_seconds": 30, "min_seconds": 2,
                      "fps": None, "max_fps": 30, "resolutions": ["source"], "max_mb": 16,
                      "no_prompt": True}}
@@ -95,7 +88,7 @@ class Runway:
         uri = "data:video/mp4;base64," + base64.b64encode(p.read_bytes()).decode()
         if model == "ruby":
             body = {"model": "ruby", "videoUri": uri}
-            endpoint = "video_to_video"   # TODO(verify): Ruby may have its own endpoint
+            endpoint = "video_to_video"
         else:
             body = {"model": model, "videoUri": uri, "promptText": prompt, "ratio": self._ratio(w, h)}
             endpoint = "video_to_video"
@@ -110,32 +103,22 @@ class Runway:
 
     def download(self, key, uri, dest):
         data = _req(uri)
-        if data[:2] == b"PK":   # EXR sequences arrive as a zip of frames
+        if data[:2] == b"PK":
             import zipfile, io
             folder = pathlib.Path(dest).with_suffix("")
             zipfile.ZipFile(io.BytesIO(data)).extractall(folder)
             exrs = sorted(folder.rglob("*.exr"))
-            return exrs[0] if exrs else folder   # Flame imports the sequence from frame one
+            return exrs[0] if exrs else folder
         ext = ".mov" if data[4:8] == b"ftyp" and b"qt" in data[8:12] else pathlib.Path(dest).suffix
         dest = pathlib.Path(dest).with_suffix(ext); dest.write_bytes(data); return dest
 
 class Venice:
-    """Venice.ai — one key, most global video models.
-
-    Pattern: POST /video/queue returns a queue_id, then POST /video/retrieve
-    is polled until the result arrives. Only models that take an input video
-    are offered here: video-to-video, edit and upscale.
-
-    The model list is fetched live, because Venice's own docs say to discover
-    IDs and capabilities from /models rather than hardcoding them.
-    """
+    """Venice.ai — one key, most global video models."""
     key_name, label = "venice_api_key", "Venice"
     API = "https://api.venice.ai/api/v1"
-    DEFAULT_MAX_MB = 25          # encoded size; overridable in config
+    DEFAULT_MAX_MB = 25
     POLL_SECONDS = POLL_SECONDS
 
-    # Venice model ids are prefixed by family. Map the known ones to a vendor
-    # name; anything new falls back to its first id segment.
     VENDORS = {
         "seedance": "ByteDance", "kling": "Kuaishou", "ltx": "Lightricks",
         "vidu": "Vidu", "pixverse": "PixVerse", "flux": "Black Forest Labs",
@@ -145,9 +128,6 @@ class Venice:
         "topaz": "Topaz", "starlight": "Topaz",
     }
 
-    # A model is offered when it accepts an input video. Capability field
-    # names are not documented, so check the plausible ones and fall back to
-    # the id. Self test prints what was found so this can be tightened.
     _VIDEO_IN = ("video-to-video", "video_to_video", "v2v", "upscale",
                  "-edit", "_edit")
     _VIDEO_OUT_ONLY = ("text-to-video", "image-to-video",
@@ -159,7 +139,6 @@ class Venice:
         return {"Authorization": f"Bearer {key}",
                 "Content-Type": "application/json"}
 
-    # --- model discovery --------------------------------------------------
     def _vendor_for(self, model_id: str) -> str:
         low = model_id.lower()
         for prefix, vendor in self.VENDORS.items():
@@ -173,8 +152,6 @@ class Venice:
         caps = " ".join(str(spec.get(k, "")) for k in
                         ("modes", "capabilities", "type", "constraints",
                          "supported_inputs", "traits")).lower()
-        # Venice writes capabilities as prose ("Video to Video"), ids with
-        # hyphens. Normalise separators so one match rule serves both.
         blob = (low + " " + caps).replace("_", "-").replace(" ", "-")
 
         if "upscale" in blob:
@@ -189,7 +166,7 @@ class Venice:
 
     def list_models(self, key):
         if not key:
-            return {}                   # no key yet: do not stall the dialog
+            return {}
         try:
             body = _req(f"{self.API}/models?type=video", headers=self._headers(key))
             payload = json.loads(body)
@@ -229,31 +206,13 @@ class Venice:
                 "vendor": self._vendor_for(str(mid)),
                 "mode": mode,
                 "max_seconds": max(secs) if secs else 10,
-                "fps": None,                       # Venice keeps source fps
+                "fps": None,
                 "resolutions": (["source"] if mode == "upscale"
                                 else [str(r) for r in resolutions]),
                 "no_prompt": mode == "upscale",
             }
         return out
 
-    # --- the job ------------------------------------------------------------
-    # Written against docs.venice.ai (video/queue and video/retrieve):
-    #
-    #   queue     duration is a STRING from an enum: "1s".."45s", "60s", and
-    #             the wildcards. For a model that takes an input video it must
-    #             be that video's length — "2s" — and the wildcards are
-    #             refused ("duration must be a positive number"). aspect_ratio
-    #             and resolution are each refused by models that lack them.
-    #             Reply: queue_id, and download_url for some models.
-    #   retrieve  HTTP 200 JSON {status: PROCESSING|COMPLETED,
-    #             average_execution_time, execution_duration} while working;
-    #             HTTP 200 video/mp4 — the file itself — when done, unless the
-    #             queue reply carried a download_url, in which case that is
-    #             fetched once status is COMPLETED.
-    #             422 = rejected (content policy etc.), 503 = busy, retry.
-    #
-    # A 400 from queue costs nothing — no generation starts — so it is safe to
-    # correct the request and resend within one job.
     _OPTIONAL = ("aspect_ratio", "resolution", "negative_prompt", "audio",
                  "upscale_factor")
     _MIME = {".mp4": "video/mp4", ".m4v": "video/mp4",
@@ -276,14 +235,11 @@ class Venice:
             if digits and d.strip().lower().endswith("s"):
                 numeric.append((abs(int(digits) - secs), f"{int(digits)}s"))
         ladder += [d for _, d in sorted(numeric)]
-        # Wildcards last: an input-video model refuses them, but a model that
-        # lists nothing else may want one, and a refusal costs nothing.
         ladder += [d for d in listed if not any(c.isdigit() for c in d)]
         return list(dict.fromkeys(ladder))
 
     def _queue(self, key, body, durations, say):
-        """POST /video/queue, correcting the request from the service's own
-        validation replies. Returns the parsed reply."""
+        """POST /video/queue, correcting the request from the service's own validation replies."""
         step = 0
         swapped_mime = False
         last = None
@@ -346,7 +302,7 @@ class Venice:
             body["prompt"] = prompt
 
         res = str(resolution or "").strip().lower()
-        if res.endswith("x") and res[:-1].isdigit():            # upscale models
+        if res.endswith("x") and res[:-1].isdigit():
             body["upscale_factor"] = int(res[:-1])
         elif res and res != "source":
             listed = [str(r).lower() for r in (limits.get("resolutions") or [])]
@@ -354,7 +310,7 @@ class Venice:
                 body["resolution"] = res
 
         ratios = [str(r) for r in (limits.get("aspect_ratios") or [])]
-        if ratios:                       # only where the model lists them
+        if ratios:
             want = "9:16" if h > w else "16:9"
             if want in ratios:
                 body["aspect_ratio"] = want
@@ -376,8 +332,7 @@ class Venice:
 
     def _wait(self, key, model, queue_id, download_url, landing, say,
               poll=None, limit=1800):
-        """Poll /video/retrieve until the video exists. Returns a URI that
-        download() understands."""
+        """Poll /video/retrieve until the video exists."""
         poll = self.POLL_SECONDS if poll is None else poll
         payload = json.dumps({"queue_id": queue_id, "model": model}).encode()
         started = time.time()
@@ -396,14 +351,14 @@ class Venice:
                 if exc.status in (422, 400, 401, 403):
                     raise RuntimeError(
                         "Venice rejected the job: " + exc.describe()) from None
-                strikes += 1                    # 404/5xx can be transient
+                strikes += 1
                 if strikes >= 4:
                     raise RuntimeError(
                         f"Venice stopped answering for job {queue_id}: "
                         + exc.describe()) from None
                 time.sleep(poll)
                 continue
-            except Exception as exc:            # network blip
+            except Exception as exc:
                 strikes += 1
                 if strikes >= 4:
                     raise RuntimeError(
@@ -420,7 +375,7 @@ class Venice:
                 try:
                     status = json.loads(raw)
                 except Exception:
-                    looks_binary = len(raw) > 4096   # not JSON, and sizeable
+                    looks_binary = len(raw) > 4096
 
             if looks_binary:
                 landing = pathlib.Path(landing)
@@ -438,7 +393,7 @@ class Venice:
                 url = download_url or self._find_url(status)
                 if url:
                     return url
-                done_without_file += 1          # the file follows next call
+                done_without_file += 1
                 if done_without_file >= 5:
                     raise RuntimeError(
                         "Venice reports COMPLETED but returned no video: "
@@ -485,15 +440,15 @@ class Venice:
 
     def download(self, key, uri, dest):
         dest = pathlib.Path(dest)
-        if uri.startswith("file://"):          # retrieve handed us the file
+        if uri.startswith("file://"):
             src = pathlib.Path(uri[len("file://"):])
             if src != dest:
                 try:
-                    src.replace(dest)          # move: one file, not two copies
+                    src.replace(dest)
                 except OSError:
                     dest.write_bytes(src.read_bytes())
             return dest
-        try:                                   # pre-signed: no auth expected
+        try:
             body, _ = net.request(uri, timeout=600)
         except net.HTTPError as exc:
             if exc.status not in (401, 403):

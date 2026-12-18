@@ -1,43 +1,29 @@
-"""The menu actions themselves.
-
-Registration lives in flame_io_gen_hook.py, one level up — Flame only finds
-get_*_custom_ui_actions in a top-level .py file. This module deliberately does
-NOT define those names, so Flame importing it standalone registers nothing
-twice.
-
-Everything that touches the network runs on a worker thread so Flame stays
-usable; everything that touches Flame goes back through compat.on_main_thread.
-"""
+"""The menu actions themselves."""
 from __future__ import annotations
 import os, pathlib, threading, time, traceback
 
-import flame                                   # noqa: F401  (present in Flame)
+import flame
 try:
     from . import compat, config, transcode
     from .providers import PROVIDERS
-except ImportError:            # Flame imported this file as a loose module
+except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import compat, config, transcode
     from providers import PROVIDERS
 
-TARGET = (2027, 2)          # the only version this is built for
-
 
 def _dialog():
-    """Imported on use, not on load. It pulls in PySide, and a PySide failure
-    at load time would cost the whole menu instead of one action."""
+    """Imported on use, not on load."""
     try:
         from . import dialog
     except ImportError:
-        import dialog                                  # loose-module fallback
+        import dialog
     return dialog
 
 
 def _run_job(src, job, opts, cfg):
-    """Network half of the job. Runs on a worker thread, and therefore must
-    never touch Flame — the export already happened on the main thread, and
-    the import back is marshalled there by compat.import_to_batch."""
+    """Network half of the job."""
     prov = PROVIDERS[opts["service"]]
     key = cfg[prov.key_name]
     stage = {"name": prov.label.split()[0]}
@@ -47,7 +33,7 @@ def _run_job(src, job, opts, cfg):
         if where:
             stage["name"] = where
         line = f"{stage['name']}: {msg}"
-        beat = ": generating — "        # progress ticks overwrite each other
+        beat = ": generating — "
         if beat in line and trail and beat in trail[-1]:
             trail[-1] = line
         else:
@@ -55,9 +41,6 @@ def _run_job(src, job, opts, cfg):
         compat.notify(line)
 
     try:
-        # A Flame H.264 export of a few megabytes goes out untouched — the
-        # normal path, and it needs no re-encoder. Only a heavy export, which
-        # means Flame fell back to ProRes, has to be re-encoded first.
         budget = float(getattr(prov, "max_upload_mb", 0)
                        or cfg.get("venice_max_mb") or 25)
         must, size_mb = transcode.needed(src, budget)
@@ -93,10 +76,6 @@ def _run_job(src, job, opts, cfg):
         out = pathlib.Path(prov.download(
             dl_key, uri, job / config.result_name(src, opts["stamp"])))
 
-        # Judge the result leniently. playable() exists to catch the empty
-        # stubs Flame leaves after a failed export; a service's file may be a
-        # perfectly good video in a container that check does not know. Only
-        # something that cannot be a video stops the job here.
         size = out.stat().st_size if out.exists() else 0
         if size < 4096:
             head = out.read_bytes()[:200] if out.exists() else b""
@@ -131,7 +110,7 @@ def _run_job(src, job, opts, cfg):
                   "progress:\n" + "\n".join(f"  {t}" for t in trail)
                   + "\n\n" + traceback.format_exc())
         for label, mod in (("client", "client"), ("net", "net")):
-            try:                   # the exact bytes we sent and got back
+            try:
                 try:
                     m = __import__(f"flame_io_gen.{mod}", fromlist=[mod])
                 except ImportError:
@@ -168,16 +147,12 @@ def _launch(selection):
         cfg["default_service"] = opts["service"]
         changed = True
     if opts.get("work_dir") and opts["work_dir"] != cfg.get("work_dir"):
-        cfg["work_dir"] = opts["work_dir"]          # remembered for next time
+        cfg["work_dir"] = opts["work_dir"]
         changed = True
     if changed:
         config.save(cfg)
     opts["stamp"] = config.stamp()
 
-    # The export happens HERE, on the main thread, before any thread starts.
-    # Flame's exporter drives a progress dialog; running it on a worker thread
-    # aborts the application. It is quick, so the brief block is the price of
-    # not losing the artist's session.
     try:
         job = config.job_dir(cfg, opts["stamp"])
     except Exception as exc:
@@ -202,17 +177,18 @@ def _launch(selection):
             changed = False
             if cfg.get("export_combo") != combo:
                 cfg["export_combo"] = combo; changed = True
-            # Pin the preset that actually produced a file, so the next job
-            # does not walk the list and raise a modal per failure again.
             if cfg.get("export_preset") != used_preset:
                 cfg["export_preset"] = used_preset; changed = True
             if changed:
                 config.save(cfg)
 
+        opts["in"], opts["out"] = sorted((opts["in"], opts["out"]))
+        trimmed = opts["in"] > 1 or opts["out"] < opts["frames"]
         src = compat.export_clip(clip, str(job),
                                  remembered=cfg.get("export_combo") or None,
                                  on_success=_remember,
-                                 pinned=bool(cfg.get("export_preset")))
+                                 pinned=bool(cfg.get("export_preset")),
+                                 marks=(opts["in"], opts["out"]) if trimmed else None)
     except Exception as exc:
         compat.notify(f"Flame: export failed: {exc}", "error", 12)
         (job / "error.log").write_text("stage: Flame export\n"
@@ -230,15 +206,28 @@ def _launch(selection):
             "Nothing was uploaded.")
         return
 
-    # Only the network half runs off-thread.
+    try:
+        from . import transcode
+    except ImportError:
+        import transcode
+    measured = transcode.duration(src)
+    if measured:
+        fps = opts["seconds"] and (opts["out"] - opts["in"] + 1) / opts["seconds"]
+        if trimmed and fps and abs(measured - opts["seconds"]) > 1.5 / fps:
+            _dialog().show_report(
+                "In/Out was not applied\n\n"
+                f"Asked for frames {opts['in']}-{opts['out']} "
+                f"({opts['seconds']:.2f}s); Flame exported {measured:.2f}s.\n\n"
+                f"{src}\n\nNothing was uploaded.")
+            return
+        opts["seconds"] = measured
+
     threading.Thread(target=_run_job, args=(src, job, opts, cfg),
                      daemon=True).start()
 
 
 def _self_test(selection):
-    """The one diagnostic: resolved Flame API, connection to each service,
-    and the export presets. Run it on a new machine or Flame version and
-    attach selftest.txt to a bug report."""
+    """The one diagnostic: resolved Flame API, connection to each service, and the export presets."""
     clip = selection[0] if selection else None
     report = compat.probe(clip)
     for section in (_connection_report, _presets_report):
@@ -246,9 +235,6 @@ def _self_test(selection):
             report += "\n\n" + section()
         except Exception as exc:
             report += f"\n\n{section.__name__} failed: {exc}"
-    if not compat.at_least(*TARGET):
-        report += (f"\n\nNOTE: built for Flame {TARGET[0]}.{TARGET[1]}; this "
-                   f"reports {'.'.join(map(str, compat.version()))}.")
     print(report)
     out = pathlib.Path(config.load()["work_dir"]) / "selftest.txt"
     try:
@@ -260,12 +246,11 @@ def _self_test(selection):
     try:
         _dialog().show_report(report)
     except Exception:
-        pass                 # the report is already printed and on disk
+        pass
 
 
 def _connection_report() -> str:
-    """Reach the services over TLS and stop. No clip, no export, no upload —
-    isolates certificate problems from everything else."""
+    """Reach the services over TLS and stop."""
     try:
         from . import net
     except ImportError:
@@ -299,9 +284,7 @@ def _connection_report() -> str:
 
 
 def _presets_report() -> str:
-    """Every export preset considered, best first, with the codec and profile
-    each one resolves to. Pin one in Settings if the automatic choice is
-    wrong for this plate's frame rate."""
+    """Every export preset considered, best first, with the codec and profile each one resolves to."""
     ranked = compat.rank_presets(40)
     lines = ["Export presets, best first", "-" * 46,
              f"pinned : {config.load().get('export_preset') or '(none)'}"]
@@ -324,7 +307,7 @@ def _latest_result():
                 continue
             for f in list(job.glob(f"*{config.TAG}*")) + list(job.glob("result.*")):
                 if (f.suffix.lower() in (".mp4", ".mov", ".webm")
-                        and not f.stem.endswith("_flame")
+                        and "_prores" not in f.stem
                         and f.stat().st_size > 4096):
                     found.append(f)
     except Exception:
@@ -333,14 +316,11 @@ def _latest_result():
 
 
 def _rename_legacy(result):
-    """A result saved as result.mp4 by an earlier build gets the standard
-    name on disk: <original>_ai-gen_<yymmdd_hhmm>, original being the plate
-    exported into the same folder."""
     job = result.parent
     plates = [f for f in job.iterdir()
               if f.suffix.lower() in (".mp4", ".mov") and f != result
               and not f.stem.startswith(("result", "venice_result"))
-              and not f.stem.endswith("_flame")]
+              and "_prores" not in f.stem]
     origin = plates[0] if plates else job
     when = time.strftime("%y%m%d_%H%M", time.localtime(result.stat().st_mtime))
     target = job / config.result_name(origin, when, result.suffix)
@@ -352,9 +332,7 @@ def _rename_legacy(result):
 
 
 def _import_last(_selection):
-    """Import the newest result again. Costs nothing — no upload, no
-    generation — so the import step can be fixed or retried on a file that
-    already exists."""
+    """Import the newest result again."""
     try:
         from . import transcode
     except ImportError:
@@ -396,9 +374,6 @@ def _always(selection):
 
 
 def _guard(fn):
-    """Flame swallows exceptions raised by a menu action: the item appears,
-    you click it, and absolutely nothing happens — no dialog, no error. Every
-    action goes through here so a failure is at least visible."""
     def wrapped(selection):
         try:
             return fn(selection)
@@ -415,9 +390,6 @@ def _guard(fn):
     return wrapped
 
 
-# One table, so an action cannot be written and then forgotten: menu() is
-# built from it, and the tests assert every entry here is reachable.
-#   (label, handler name, visibility, submenu)
 _MENU = (
     ("Edit with AI...",      "_launch",          "_is_clip"),
     ("Import Last Result",   "_import_last",     "_always"),
@@ -426,8 +398,7 @@ _MENU = (
 
 
 def menu():
-    """One flat AI group, generated from _MENU so no action can be written
-    and then left out of the menu."""
+    """One flat AI group, generated from _MENU so no action can be written and then left out of the menu."""
     return [{"name": "AI", "actions": [
         {"name": label, "order": order, "isVisible": globals()[visible],
          "execute": _guard(globals()[handler])}

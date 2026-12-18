@@ -55,7 +55,8 @@ stops and says so.
 
 Each job gets a `<yymmdd_hhmm>` folder under **Save to**, holding the
 exported plate, the result and a log. The result is named
-`<original>_ai-gen_<yymmdd_hhmm>`, on disk and in Flame.
+`<original>_ai-gen_<yymmdd_hhmm>`, on disk and in Flame. A result Flame could
+only read after conversion to ProRes is named `<original>_ai-gen_prores_<yymmdd_hhmm>`.
 
 Default folder: `/Users/Shared/flame-io-gen` on macOS, `~/flame-io-gen` on
 Linux. On macOS, Flame cannot read `~/Documents` or `~/Desktop`.

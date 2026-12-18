@@ -1,21 +1,4 @@
-"""Google Gemini Omni client — the Interactions API.
-
-Verified against https://aistudio.google.com/docs/omni (Dec 2026).
-
-Shape that matters, because the obvious guess is wrong: video editing does NOT
-use models/{id}:predictLongRunning with instances/parameters. That endpoint
-answers "Wrong input type. Check values property for help." It is
-
-    POST /v1beta/interactions
-    {"model": ..., "input": [{"type":"video","uri":...},
-                             {"type":"text","text":...}],
-     "response_format": {"type":"video", "delivery":"uri"}}
-
-and the result comes back in steps[] -> type "model_output" -> a content item
-of type "video" carrying either base64 "data" or a "uri".
-
-Stdlib only, so nothing is installed into Flame's Python.
-"""
+"""Google Gemini Omni client — the Interactions API."""
 from __future__ import annotations
 import base64
 import json
@@ -26,16 +9,13 @@ import urllib.request
 
 try:
     from . import net
-except ImportError:            # Flame imported this file as a loose module
+except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import net
 
 API = "https://generativelanguage.googleapis.com"
 
-# Every exchange is recorded here so a failure can be dumped to the job folder.
-# Guessing at a request shape from an error string costs a round trip each
-# time; seeing the exact bytes costs none.
 LOG: list[dict] = []
 _MAX_LOG = 20
 
@@ -54,7 +34,7 @@ def dump() -> str:
     text = json.dumps(LOG, indent=2, default=str)
     return re.sub(r'(key=)[^&"\s]+', r'\1<redacted>', text)
 UPLOAD_TIMEOUT = 600
-EDIT_TIMEOUT = 900          # an edit runs synchronously and can take minutes
+EDIT_TIMEOUT = 900
 
 
 def _request(url, data=None, headers=None, method=None, timeout=300,
@@ -77,7 +57,7 @@ def _request(url, data=None, headers=None, method=None, timeout=300,
             return body, resp.headers
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")
-        try:                                   # surface Google's own message
+        try:
             msg = json.loads(body)["error"]["message"]
         except Exception:
             msg = body[:500]
@@ -94,9 +74,8 @@ def _request(url, data=None, headers=None, method=None, timeout=300,
         raise RuntimeError(net.explain(exc)) from None
 
 
-# --- Files API ------------------------------------------------------------
 def upload(api_key: str, path) -> dict:
-    """Resumable upload. Returns the file resource, including uri and state."""
+    """Resumable upload."""
     p = pathlib.Path(path)
     size = p.stat().st_size
 
@@ -123,8 +102,7 @@ def upload(api_key: str, path) -> dict:
 
 def wait_until_active(api_key: str, file_res: dict, on_status=None,
                       poll: int = 3, limit: int = 300) -> dict:
-    """A freshly uploaded video is PROCESSING; using it before it is ACTIVE
-    fails. The docs' own Python example waits, so we wait too."""
+    """A freshly uploaded video is PROCESSING; using it before it is ACTIVE fails."""
     name = file_res.get("name", "")
     deadline = time.time() + limit
     while file_res.get("state") == "PROCESSING" and time.time() < deadline:
@@ -138,14 +116,11 @@ def wait_until_active(api_key: str, file_res: dict, on_status=None,
     return file_res
 
 
-# --- Interactions API -----------------------------------------------------
 def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
                resolution: str | None = None, aspect_ratio: str | None = None,
                timeout: int = EDIT_TIMEOUT) -> dict:
-    """Edit an uploaded video. Returns the interaction JSON."""
+    """Edit an uploaded video."""
     response_format: dict = {"type": "video", "delivery": "uri"}
-    # Only documented values go in. Sending anything else is what produced
-    # "Wrong input type. Check values property for help."
     if resolution in ("360p", "720p", "1080p", "4k"):
         response_format["resolution"] = resolution
     if aspect_ratio in ("16:9", "9:16"):
@@ -155,10 +130,6 @@ def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
         {"type": "video", "uri": file_uri},
         {"type": "text", "text": prompt},
     ]
-    # The docs show two forms and do not say which REST requires: the REST
-    # example wraps the items in a user_input object, the SDK examples pass
-    # them flat. Try the REST form first, then the flat one, so a wrong guess
-    # costs a retry instead of the whole job.
     shapes = [
         [{"type": "user_input", "content": content}],
         content,
@@ -177,16 +148,13 @@ def edit_video(api_key: str, model: str, file_uri: str, prompt: str,
             return json.loads(body)
         except RuntimeError as exc:
             last = exc
-            # Only a malformed request is worth re-sending in the other shape.
-            # Retrying a 429 bills a second rejection and deepens the rate
-            # limit; 401/403 will not change either.
             if "HTTP 400" not in str(exc):
                 raise
     raise RuntimeError(f"{last}  (tried both documented input shapes)")
 
 
 def extract_output(interaction: dict) -> tuple[str | None, str | None]:
-    """(uri, base64_data) for the produced video. Either may be None."""
+    """(uri, base64_data) for the produced video."""
     for step in reversed(interaction.get("steps", []) or []):
         if step.get("type") != "model_output":
             continue
@@ -196,10 +164,8 @@ def extract_output(interaction: dict) -> tuple[str | None, str | None]:
     return None, None
 
 
-# --- fetching the result --------------------------------------------------
 def download(api_key: str, uri: str, dest) -> pathlib.Path:
-    """Fetch a result URI. Files API URIs need the key and may still be
-    PROCESSING, so wait for ACTIVE before pulling the bytes."""
+    """Fetch a result URI."""
     dest = pathlib.Path(dest)
 
     if uri.startswith(f"{API}/v1beta/files/") or "/files/" in uri:
