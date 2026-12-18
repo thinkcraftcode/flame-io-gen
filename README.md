@@ -57,6 +57,11 @@ In/Out sends only that range of the clip.
 | Runway | Gen-4 Aleph; Ruby (SDR to 16-bit HDR) | Runway |
 | Higgsfield | Seedance 2.5 Edit, Kling O3 Edit, Kling Omni Edit, Happy Wan Edit, Happy Wan Prime Edit | console.higgsfield.ai, entered as `key_id:key_secret` |
 
+The clip is exported as H.264 at the largest stock Flame preset that fits
+the chosen Output, up to 1080p; the **Sent as** row shows the size. To send
+larger, save your own movie export preset in Flame and set its path under
+**Settings... → Export preset**.
+
 Upload limits: Venice 25 MB (**Raw** overrides it), Runway 16 MB. A clip over
 the limit is re-encoded with `ffmpeg` if it is installed; otherwise the job
 stops and says so.

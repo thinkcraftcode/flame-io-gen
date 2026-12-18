@@ -522,6 +522,28 @@ for mod in ("compat", "models", "client", "config", "net", "transcode",
     check(f"{mod}.py imports standalone", r.returncode == 0,
           r.stderr.strip().splitlines()[-1] if r.returncode else "")
 
+print("\nexport size follows the chosen Output")
+_names = ["Apple TV (720p).xml", "Apple iPad (1024x576).xml", "Apple iPad (1280x720).xml",
+          "Apple iPad (1920x1080).xml", "Apple iPhone (1080p).xml", "Apple iPhone (1080i).xml",
+          "Blu-ray (1080p 20Mbits).xml"]
+check("heights are read from preset names",
+      [compat.preset_height(n) for n in _names] == [720, 576, 720, 1080, 1080, 1080, 1080],
+      str([compat.preset_height(n) for n in _names]))
+_rank = [(1700, "/p/MP4/" + n) for n in _names[:5]] + [(1200, "/p/MP4/" + _names[5]), (300, "/p/MP4/" + _names[6])]
+_orig_rank, _orig_text = compat.rank_presets, compat._preset_text
+compat.rank_presets = lambda limit=0: list(_rank)
+compat._preset_text = lambda p: "default.cdxprof" if "iPhone (1080p)" in p else "main_apple"
+try:
+    for want, name, h in ((2160, "Apple iPhone (1080p).xml", 1080),
+                          (1080, "Apple iPhone (1080p).xml", 1080),
+                          (720, "Apple TV (720p).xml", 720),
+                          (480, "Apple iPad (1024x576).xml", 576)):
+        got = compat.preset_for_height(want)
+        check(f"output {want} exports with {name}",
+              got == ("/p/MP4/" + name, h), str(got))
+finally:
+    compat.rank_presets, compat._preset_text = _orig_rank, _orig_text
+
 print()
 if FAILS:
     print(f"{len(FAILS)} FAILED: {', '.join(FAILS)}")

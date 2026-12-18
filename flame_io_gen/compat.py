@@ -1,8 +1,8 @@
 """Flame API compatibility layer."""
 from __future__ import annotations
-import os, glob, pathlib, threading, traceback
+import os, glob, pathlib, re, threading, traceback
 
-BUILD = "65547e4 (2026-12-18)"
+BUILD = "42a3789 (2026-12-18)"
 
 try:
     import flame
@@ -212,6 +212,31 @@ def rank_presets(limit: int = 0) -> list[tuple[int, str]]:
 
 
 PIN_FLOOR = 500
+
+
+def preset_height(path: str):
+    """Frame height a preset exports at, read from its name; None if unnamed."""
+    name = os.path.basename(path).lower()
+    m = re.search(r"\((?:\d{3,4}x)?(\d{3,4})[pi]?[\s)]", name)
+    return int(m.group(1)) if m else None
+
+
+def preset_for_height(wanted: int):
+    """The best-ranked preset at the largest size not above `wanted`.
+    Returns (path, height) or (None, None)."""
+    ranked = rank_presets()
+    if not ranked:
+        return None, None
+    top = ranked[0][0]
+    sized = [(preset_height(p), p) for sc, p in ranked if sc >= top - 100]
+    sized = [(h, p) for h, p in sized if h]
+    if not sized:
+        return ranked[0][1], None
+    fits = [hp for hp in sized if hp[0] <= wanted] or [min(sized)]
+    best = max(h for h, _ in fits)
+    same = [p for h, p in fits if h == best]
+    same.sort(key=lambda p: ("default.cdxprof" not in _preset_text(p), "/mp4/" not in p.lower(), p))
+    return same[0], best
 
 
 def pin_is_sane(path: str) -> tuple[bool, str]:

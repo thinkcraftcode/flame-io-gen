@@ -4,12 +4,13 @@ import os, pathlib, threading, time, traceback
 
 import flame
 try:
-    from . import compat, config, transcode
+    from . import compat, config, transcode, models as M
     from .providers import PROVIDERS
 except ImportError:
     import os as _os, sys as _sys
     _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
     import compat, config, transcode
+    import models as M
     from providers import PROVIDERS
 
 
@@ -54,6 +55,9 @@ def _run_job(src, job, opts, cfg):
             say(note)
         else:
             say(f"export is {size_mb:.1f} MB — sending as-is")
+        used = opts.get("export_preset")
+        if used:
+            say(f"exported with {pathlib.Path(used).stem}")
 
         ok, why = compat.playable(str(src))
         if not ok:
@@ -181,17 +185,20 @@ def _launch(selection):
     compat.notify("Flame: exporting")
     try:
         def _remember(combo, used_preset):
-            changed = False
+            opts["export_preset"] = used_preset
             if cfg.get("export_combo") != combo:
-                cfg["export_combo"] = combo; changed = True
-            if cfg.get("export_preset") != used_preset:
-                cfg["export_preset"] = used_preset; changed = True
-            if changed:
+                cfg["export_combo"] = combo
                 config.save(cfg)
+
+        chosen = None
+        if not cfg.get("export_preset"):
+            wanted = min(M.height_of(opts.get("resolution"), 1080),
+                         int(opts.get("h") or 1080))
+            chosen, _ = compat.preset_for_height(wanted)
 
         opts["in"], opts["out"] = sorted((opts["in"], opts["out"]))
         trimmed = opts["in"] > 1 or opts["out"] < opts["frames"]
-        src = compat.export_clip(clip, str(job),
+        src = compat.export_clip(clip, str(job), preset=chosen,
                                  remembered=cfg.get("export_combo") or None,
                                  on_success=_remember,
                                  pinned=bool(cfg.get("export_preset")),

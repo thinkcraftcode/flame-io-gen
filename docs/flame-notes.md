@@ -34,6 +34,8 @@ off to the main thread.
   | `p2_*`, `*intra*`, `*class_*`, LongG | avoided: very high bitrate |
 
 - Only presets from the running Flame version's folder are used.
+- The preset is chosen per job by `compat.preset_for_height`: the largest
+  stock size not above the chosen Output. A preset set in Settings overrides it.
 - `PyExporter` takes a `PyClip`; `export_clip` unwraps other selections.
 - A file on disk is not proof of an export. Check it with `compat.playable`.
 - In/Out is applied by setting the clip's `in_mark`/`out_mark` (out is

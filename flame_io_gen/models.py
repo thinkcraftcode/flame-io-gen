@@ -14,6 +14,10 @@ RES_H = {"360p": 360, "480p": 480, "540p": 540, "720p": 720, "1080p": 1080,
          "1440p": 1440, "2160p": 2160, "4k": 2160, "8k": 4320}
 
 
+def height_of(resolution, fallback: int) -> int:
+    return _height_of(resolution, fallback)
+
+
 def _height_of(resolution, fallback: int) -> int:
     if not resolution:
         return fallback

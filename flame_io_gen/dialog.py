@@ -159,6 +159,15 @@ class OptionsDialog(QtWidgets.QDialog):
                                else f"under {cap:.0f} MB"),
                          over))
 
+        pinned = self.cfg.get("export_preset")
+        want = min(M.height_of(res, 1080), self.h)
+        path, got = (pinned, compat.preset_height(pinned)) if pinned \
+            else compat.preset_for_height(want)
+        if got:
+            rows.append(("Sent as", f"{got}p H.264",
+                         "smaller than the source" if got < self.h else "source size",
+                         got < self.h))
+
         html = "<table><tr><th></th><th>Sent</th><th>Returned</th></tr>"
         for f, a, b, ch in rows:
             c = "#e8a33d" if ch else "#9a9a9a"

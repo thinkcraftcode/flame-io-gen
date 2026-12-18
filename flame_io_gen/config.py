@@ -41,6 +41,9 @@ def load():
         except Exception:
             pass
 
+    if not d.get("preset_follows_output"):
+        d["export_preset"] = ""
+        d["preset_follows_output"] = True
     if d.get("work_dir") in _OLD_WORK_DIRS:
         d["work_dir"] = str(WORK_DIR)
 
