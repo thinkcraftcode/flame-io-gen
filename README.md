@@ -33,30 +33,11 @@ AI
 
 **Edit with AI** opens one window:
 
-```
-┌─ Edit with AI ─────────────────────────────────┐
-│  Prompt   ┌──────────────────────────────────┐ │
-│           │ Describe the edit                │ │
-│           └──────────────────────────────────┘ │
-│  Service  [ Venice                       ▾ ]   │
-│  Model    [ ByteDance — Seedance 2.0 (v2v) ▾ ] │
-│  Output   [ 1080p                        ▾ ]   │
-│           [ ] Raw — send uncapped              │
-│  In       [    1 ]   Out  [  240 ]             │
-│                                                │
-│  Limits          Sent          Returned        │
-│  Resolution      3840x2160     1080p     ◀amber│
-│  Duration        17.3s         10.0s     ◀amber│
-│  Upload size     ~130 MB       over cap  ◀amber│
-│  Save to  [ /Users/Shared/flame-io-gen ] [...] │
-│                                                │
-│        [ Settings... ]   [ Cancel ]  [ Send ]  │
-└────────────────────────────────────────────────┘
-```
+<img width="606" height="512" alt="Edit With AI prompt modal" src="https://github.com/user-attachments/assets/443b2e17-4abb-4ad2-8914-42fa403db339" />
 
-Anything the service will change is amber before you send. After Send, the
-job runs in the background and the result lands in the first reel of the
-current Batch.
+Anything the service will change is amber before you send. 
+The job runs in the background, progress updated in the Console.
+Model output lands in the source reel.
 
 ## Services
 
