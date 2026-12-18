@@ -105,7 +105,8 @@ def _run_job(src, job, opts, cfg):
         compat.import_to_batch(str(out), out.stem, on_done=_imported,
                                origin=opts.get("origin"))
     except Exception as exc:
-        say(f"failed: {exc}")
+        failure = f"{stage['name']}: failed: {exc}"
+        trail.append(failure)
         print(traceback.format_exc())
         limits = getattr(prov, "_constraints", {}).get(opts.get("model"))
         report = (f"stage: {stage['name']}\n"
@@ -129,7 +130,8 @@ def _run_job(src, job, opts, cfg):
             except Exception:
                 continue
         (job / "error.log").write_text(report)
-        compat.notify(f"details written to {job / 'error.log'}", "error", 15)
+        print(f"[flame-io-gen] details written to {job / 'error.log'}")
+        compat.notify(failure, "error", 60)
 
 
 def _launch(selection):

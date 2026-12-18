@@ -379,6 +379,10 @@ check("an error log is written", bool(log))
 check("with the service's reason", "provider rejected" in log, log[:300])
 check("and the model's constraints, for diagnosis", "model constraints:" in log)
 check("nothing was imported", len(b.imported) == 0)
+check("the reason is the last thing on Flame's console, as an error",
+      flame.console and flame.console[-1][0] == "error"
+      and "failed:" in flame.console[-1][1] and "provider rejected" in flame.console[-1][1],
+      flame.console[-1:])
 
 print("\n7. Flame attribute quoting")
 check("plain() strips a PyAttribute's quotes",
