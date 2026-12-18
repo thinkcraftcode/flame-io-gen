@@ -351,6 +351,21 @@ check("the result goes to that Desktop reel, not to Batch",
 check("and the artist is told where",
       any("beside its source" in m for _, m in flame.console), flame.console[-1:])
 
+class PyDesktop: pass
+class _BatchReel(PyReel):
+    def __init__(self, name): self.name, self.parent = Attr(name), PyDesktop()
+b = Batch(reels=("Schematic Reel 1", "Schematic Reel 2"))
+flame.batch = b
+_o = compat.source_origin(PyClip("hol161", _BatchReel("Schematic Reel 2")))
+check("a clip sitting in a Batch reel goes back through Batch",
+      _o == ("batch", "Schematic Reel 2"), str(_o))
+job, _ = run(b, origin=_o)
+check("and lands in that Batch reel", b.imported and b.imported[0].reel == "Schematic Reel 2",
+      [n.reel for n in b.imported])
+_o = compat.source_origin(PyClip("x", PyReel("Schematic Reel 2")))
+check("a Desktop reel that only shares the name stays a Desktop reel",
+      _o and _o[0] == "container", str(_o))
+
 b = Batch(reels=("plates",))
 job, _ = run(b, origin=("batch", "a reel that was deleted"))
 check("a source reel that is gone falls back to the first reel",

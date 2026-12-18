@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os, glob, pathlib, threading, traceback
 
-BUILD = "9e79189 (2026-12-18)"
+BUILD = "cab767c (2026-12-18)"
 
 try:
     import flame
@@ -613,6 +613,9 @@ def source_origin(clip):
 
     parent = getattr(clip, "parent", None)
     owner = type(getattr(parent, "parent", None)).__name__
+    if (parent is not None and owner not in ("PyReelGroup", "PyLibrary", "PyFolder")
+            and plain(getattr(parent, "name", "")) in _batch_reel_names(batch)):
+        return ("batch", plain(parent.name))
     if parent is not None and type(clip).__name__ != "PyClipNode" and owner != "PyBatch":
         return ("container", parent,
                 f"{type(parent).__name__[2:].lower() or 'reel'} "
@@ -917,6 +920,13 @@ def probe(clip=None) -> str:
         except Exception as exc:
             where = f"unknown ({exc})"
         lines.append(f"  result lands in  : {where}")
+        chain, node = [], clip
+        for _ in range(4):
+            node = getattr(node, "parent", None)
+            if node is None:
+                break
+            chain.append(f"{type(node).__name__} '{plain(getattr(node, 'name', ''))}'")
+        lines.append(f"  inside           : {' < '.join(chain) or 'no parent'}")
         for label, source in exportable_sources(clip):
             marks = ", ".join(
                 f"{a}={plain(getattr(source, a, 'absent'))}"
