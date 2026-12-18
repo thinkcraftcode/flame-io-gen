@@ -62,7 +62,7 @@ current Batch.
 
 | Service | Models | Key |
 |---|---|---|
-| Venice *(default)* | Video-to-video, edit and upscale models from most vendors, listed live | venice.ai |
+| Venice *(default)* | Video-to-video, edit and upscale models from most vendors, listed live | [venice.ai](https://venice.ai/settings/api/models) |
 | Google | Gemini Omni | Google AI Studio, paid plan |
 | Runway | Gen-4 Aleph; Ruby (SDR to 16-bit HDR) | Runway |
 
