@@ -3,13 +3,13 @@
 Send a clip from Autodesk Flame to a generative video service and get the
 result back in the same Batch.
 
-Flame 2027.2, macOS and Linux. A Python hook using the standard library only;
+Flame 2025.2 to 2027.2, macOS and Linux. A Python hook using the standard library only;
 no admin rights needed.
 
 | | Status |
 |---|---|
 | Flame 2027.2, macOS, Venice | Working end to end |
-| Linux | Untested |
+| Flame 2025.2.5, Linux, Venice | Working end to end |
 | Runway, Google direct | Untested against the live services |
 
 ## Install
@@ -74,7 +74,7 @@ whoever owns the plate.
 
 ## Contributing
 
-Most wanted: a run on Linux, a live Runway job, a live Google job.
+Most wanted: a live Runway job, a live Google job.
 
 1. Read [docs/flame-notes.md](docs/flame-notes.md). Two rules crash Flame if
    broken: the hook file stays at the top level of the hook folder, and the
