@@ -595,7 +595,10 @@ class Fal:
     CACHE_HOURS = 24
     PAGE = 10
     WANTED = ("edit", "video-to-video", "upscale", "recast", "relight",
-              "render-to-real", "vsr", "reframe", "alpha-gen", "hdr")
+              "render-to-real", "vsr", "reframe", "alpha-gen", "hdr",
+              "depth-anything")
+    HIDDEN = ("fal-ai/wan-vace-14b/reframe", "fal-ai/wan-22-vace-fun-a14b/reframe",
+              "fal-ai/wan/v2.2-a14b/video-to-video")
     MOVIES = (".mp4", ".mov", ".webm", ".mkv")
     UNWANTED = ("reference", "lipsync", "sfx", "merge", "audio", "subtitle",
                 "music", "sound", "lora")
@@ -628,7 +631,7 @@ class Fal:
         return name.split("-")[0].title()
 
     def _cache_file(self):
-        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models_v3.json"
+        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models_v4.json"
 
     def _input_schema(self, endpoint_id, openapi):
         schemas = (openapi.get("components") or {}).get("schemas") or {}
@@ -683,7 +686,8 @@ class Fal:
             "mode": ("upscale" if ("upscale" in low or "vsr" in low) else
                      "reframe" if "reframe" in low else
                      "alpha" if "alpha" in low else
-                     "hdr" if "hdr" in low else "edit"),
+                     "hdr" if "hdr" in low else
+                     "depth" if "depth" in low else "edit"),
             "aspect_ratios": self._enum(props.get("aspect_ratio")),
             "resolutions": self._enum(props.get("resolution")) or ["source"],
             "fps": None, "max_seconds": None,
@@ -706,7 +710,8 @@ class Fal:
                 break
         keep = [e for e in found
                 if any(w in e.lower() for w in self.WANTED)
-                and not any(u in e.lower() for u in self.UNWANTED)]
+                and not any(u in e.lower() for u in self.UNWANTED)
+                and e not in self.HIDDEN]
         specs = {}
 
         def describe(ids):

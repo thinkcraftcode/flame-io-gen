@@ -42,7 +42,15 @@ ALPHA, REFRAME = "lightricks/ltx-2.5/alpha-gen", "lightricks/ltx-2.5/reframe"
 
 HDR = "lightricks/ltx-2.5/hdr"
 
+DEPTH, HIDE = "fal-ai/depth-anything-video", "fal-ai/wan-vace-14b/reframe"
+
 CATALOG = {
+    DEPTH: ("Depth Anything Video", openapi(DEPTH, {
+        "video_url": {"type": "string"},
+        "resolution": {"enum": ["auto", "360p", "480p", "720p", "1080p"], "default": "auto"}},
+        ["video_url"])),
+    HIDE: ("Wan VACE 14B", openapi(HIDE, {"video_url": {"type": "string"},
+                                          "prompt": {"type": "string"}}, ["video_url", "prompt"])),
     HDR: ("LTX 2.5 SDR to HDR v2", openapi(HDR, {
         "video_url": {"type": "string"},
         "output_colorspace": {"enum": ["acescg", "acescct"], "default": "acescg"}}, ["video_url"])),
@@ -198,8 +206,12 @@ print("1. the model list comes from fal's catalog")
 check("no key, no list and no request", F.list_models("") == {} and S["catalog_calls"] == 0)
 models = F.list_models("GOOD")
 check("edit and upscale models that need only a clip and a prompt are offered",
-      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25, ALPHA, REFRAME, HDR},
+      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25, ALPHA, REFRAME, HDR, DEPTH},
       sorted(models))
+check("a depth model is offered with its own sizes, and no prompt",
+      models[DEPTH]["mode"] == "depth" and models[DEPTH]["no_prompt"]
+      and models[DEPTH]["resolutions"][-1] == "1080p", models[DEPTH])
+check("a model taken off the list stays off", HIDE not in models)
 check("one retired id in a batch does not lose the rest", MUSE in models and UP25 in models)
 check("schemas are asked for at most ten at a time", S.get("asked", 0) <= 10, S.get("asked"))
 check("two models with the same name are told apart",

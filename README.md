@@ -53,7 +53,7 @@ In/Out sends only that range of the clip.
 | Service | Models | Key |
 |---|---|---|
 | Venice *(default)* | Video-to-video, edit and upscale models from most vendors, listed live | [venice.ai](https://venice.ai/settings/api/models) |
-| fal.ai | Edit, upscale, reframe, matte and SDR-to-HDR models from most vendors, listed live from fal's catalog | fal.ai/dashboard/keys |
+| fal.ai | Edit, upscale, reframe, matte, depth and SDR-to-HDR models from most vendors, listed live from fal's catalog | fal.ai/dashboard/keys |
 | Google | Gemini Omni | Google AI Studio, paid plan |
 | Runway | Gen-4 Aleph; Ruby (SDR to 16-bit HDR) | Runway |
 | Higgsfield | Seedance 2.5 Edit, Kling O3 Edit, Kling Omni Edit, Happy Wan Edit, Happy Wan Prime Edit | console.higgsfield.ai, entered as `key_id:key_secret` |
