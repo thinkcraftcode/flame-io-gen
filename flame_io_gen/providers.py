@@ -585,6 +585,249 @@ class Higgsfield:
         return dest
 
 
-PROVIDERS = {"venice": Venice(), "google": Google(), "runway": Runway(),
-             "higgsfield": Higgsfield()}
+class Fal:
+    """fal.ai. Models and their inputs are read live from fal's catalog."""
+    key_name, label = "fal_api_key", "fal.ai"
+    max_upload_mb = 1900
+    QUEUE = "https://queue.fal.run"
+    REST = "https://rest.fal.ai"
+    CATALOG = "https://api.fal.ai/v1/models"
+    CACHE_HOURS = 24
+    PAGE = 10
+    WANTED = ("edit", "video-to-video", "upscale", "recast", "relight",
+              "render-to-real", "vsr")
+    UNWANTED = ("reference", "lipsync", "sfx", "merge", "audio", "subtitle",
+                "music", "sound", "lora")
+    VIDEO_FIELDS = ("video_url", "video_urls")
+    OWNERS = {"alibaba": "Alibaba", "google": "Google", "xai": "xAI",
+              "minimax": "MiniMax", "meta": "Meta", "topaz": "Topaz",
+              "blackforestlabs": "Black Forest Labs", "lightricks": "Lightricks",
+              "luma": "Luma", "bytedance": "ByteDance", "kling": "Kling",
+              "bria": "Bria", "openimaginglab": "Open Imaging Lab"}
+    _specs: dict = {}
+
+    def _h(self, key):
+        return {"Authorization": f"Key {key}", "Content-Type": "application/json"}
+
+    def _call(self, url, body=None, key=None, method=None):
+        data = json.dumps(body).encode() if body is not None else None
+        try:
+            raw, _ = net.request(url, data=data, headers=self._h(key),
+                                 method=method, timeout=120)
+        except net.HTTPError as exc:
+            raise RuntimeError("fal.ai: " + exc.describe()) from None
+        return json.loads(raw)
+
+    def _vendor(self, endpoint_id):
+        parts = endpoint_id.split("/")
+        if parts[0] in self.OWNERS:
+            return self.OWNERS[parts[0]]
+        name = parts[1] if parts[0] == "fal-ai" and len(parts) > 1 else parts[0]
+        return name.split("-")[0].title()
+
+    def _cache_file(self):
+        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models.json"
+
+    def _input_schema(self, endpoint_id, openapi):
+        schemas = (openapi.get("components") or {}).get("schemas") or {}
+        posted = []
+        for path, item in (openapi.get("paths") or {}).items():
+            post = item.get("post") if isinstance(item, dict) else None
+            if not post:
+                continue
+            ref = (((post.get("requestBody") or {}).get("content") or {})
+                   .get("application/json") or {}).get("schema", {}).get("$ref", "")
+            schema = schemas.get(ref.rsplit("/", 1)[-1])
+            if schema and path.strip("/") == endpoint_id:
+                return schema
+            if schema:
+                posted.append(schema)
+        for schema in posted + [v for k, v in schemas.items() if k.endswith("Input")]:
+            if any(f in (schema.get("properties") or {}) for f in self.VIDEO_FIELDS):
+                return schema
+        return None
+
+    def _enum(self, prop):
+        if not isinstance(prop, dict):
+            return []
+        if prop.get("enum"):
+            return [str(v) for v in prop["enum"]]
+        for branch in prop.get("anyOf") or prop.get("oneOf") or []:
+            if isinstance(branch, dict) and branch.get("enum"):
+                return [str(v) for v in branch["enum"]]
+        return []
+
+    def _spec(self, entry):
+        """Popup entry for one catalog model, or None if it needs inputs the popup lacks."""
+        endpoint_id = entry.get("endpoint_id", "")
+        openapi = entry.get("openapi") or {}
+        schema = self._input_schema(endpoint_id, openapi) if "error" not in openapi else None
+        if not schema:
+            return None
+        props = schema.get("properties") or {}
+        video_field = next((f for f in self.VIDEO_FIELDS if f in props), None)
+        if not video_field:
+            return None
+        needed = [f for f in schema.get("required") or []
+                  if f not in ("prompt", video_field) and "default" not in (props.get(f) or {})
+                  and not (f == "resolution" and self._enum(props.get(f)))]
+        if needed:
+            return None
+        meta = entry.get("metadata") or {}
+        low = endpoint_id.lower()
+        return {
+            "label": meta.get("display_name") or endpoint_id,
+            "vendor": self._vendor(endpoint_id),
+            "mode": "upscale" if ("upscale" in low or "vsr" in low) else "edit",
+            "resolutions": self._enum(props.get("resolution")) or ["source"],
+            "fps": None, "max_seconds": None,
+            "no_prompt": "prompt" not in props,
+            "prompt_required": "prompt" in (schema.get("required") or []),
+            "sends_resolution": bool(self._enum(props.get("resolution"))),
+            "video_field": video_field,
+        }
+
+    def _catalog(self, key):
+        found, cursor = [], None
+        for _ in range(6):
+            url = f"{self.CATALOG}?category=video-to-video&status=active&limit=100"
+            if cursor:
+                url += f"&cursor={cursor}"
+            page = self._call(url, key=key)
+            found += [m.get("endpoint_id", "") for m in page.get("models") or []]
+            cursor = page.get("next_cursor")
+            if not page.get("has_more") or not cursor:
+                break
+        keep = [e for e in found
+                if any(w in e.lower() for w in self.WANTED)
+                and not any(u in e.lower() for u in self.UNWANTED)]
+        specs = {}
+
+        def describe(ids):
+            query = "&".join("endpoint_id=" + urllib.request.quote(e, safe="")
+                             for e in ids)
+            try:
+                page = self._call(f"{self.CATALOG}?{query}&expand=openapi-3.0", key=key)
+            except RuntimeError:
+                if len(ids) > 1:
+                    half = len(ids) // 2
+                    describe(ids[:half]); describe(ids[half:])
+                return
+            for entry in page.get("models") or []:
+                spec = self._spec(entry)
+                if spec:
+                    specs[entry["endpoint_id"]] = spec
+
+        for start in range(0, len(keep), self.PAGE):
+            describe(keep[start:start + self.PAGE])
+        return specs
+
+    def _distinct(self, specs):
+        seen: dict = {}
+        for mid, spec in specs.items():
+            seen.setdefault((spec["vendor"], spec["label"]), []).append(mid)
+        for ids in seen.values():
+            if len(ids) > 1:
+                for mid in ids:
+                    specs[mid]["label"] += f" [{mid.split('/', 1)[-1]}]"
+        return specs
+
+    def list_models(self, key):
+        if not key:
+            return {}
+        if Fal._specs:
+            return dict(Fal._specs)
+        cache = self._cache_file()
+        try:
+            if time.time() - cache.stat().st_mtime < self.CACHE_HOURS * 3600:
+                Fal._specs = json.loads(cache.read_text())
+        except Exception:
+            pass
+        if not Fal._specs:
+            try:
+                Fal._specs = self._distinct(self._catalog(key))
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(Fal._specs))
+            except Exception:
+                return {}
+        return dict(Fal._specs)
+
+    def _upload(self, key, path):
+        mime = "video/quicktime" if path.suffix.lower() == ".mov" else "video/mp4"
+        slot = self._call(f"{self.REST}/storage/upload/initiate?storage_type=fal-cdn-v3",
+                          {"file_name": path.name, "content_type": mime}, key)
+        try:
+            net.request(slot["upload_url"], data=path.read_bytes(),
+                        headers={"Content-Type": mime}, method="PUT",
+                        timeout=900, record=False)
+        except net.HTTPError as exc:
+            raise RuntimeError("fal.ai upload failed: " + exc.describe()) from None
+        return slot["file_url"]
+
+    def _video_url(self, result):
+        for name in ("video", "output", "result"):
+            value = result.get(name)
+            if isinstance(value, dict) and value.get("url"):
+                return value["url"]
+            if isinstance(value, str) and value.startswith("http"):
+                return value
+        videos = result.get("videos")
+        if isinstance(videos, list) and videos and isinstance(videos[0], dict):
+            return videos[0].get("url")
+        return result.get("video_url")
+
+    def run(self, key, model, src, prompt, resolution, say, limit=3600):
+        spec = self.list_models(key).get(model)
+        if spec is None:
+            raise RuntimeError(f"fal.ai no longer lists {model}. Reopen the "
+                               "window to refresh the model list.")
+        if spec["prompt_required"] and not prompt.strip():
+            raise RuntimeError(f"{spec['label']} needs a prompt. Nothing was uploaded.")
+        uploaded = self._upload(key, pathlib.Path(src))
+        field = spec.get("video_field", "video_url")
+        body = {field: [uploaded] if field == "video_urls" else uploaded}
+        if not spec["no_prompt"] and prompt.strip():
+            body["prompt"] = prompt
+        if spec["sends_resolution"] and resolution in spec["resolutions"]:
+            body["resolution"] = resolution
+        job = self._call(f"{self.QUEUE}/{model}", body, key)
+        request_id = job["request_id"]
+        app = "/".join(model.split("/")[:2])
+        status_url = job.get("status_url") or ""
+        result_url = job.get("response_url") or ""
+        if not status_url.startswith(self.QUEUE + "/"):
+            status_url = f"{self.QUEUE}/{app}/requests/{request_id}/status"
+        if not result_url.startswith(self.QUEUE + "/"):
+            result_url = f"{self.QUEUE}/{app}/requests/{request_id}"
+        say("queued — generating")
+        started = time.time()
+        while time.time() - started < limit:
+            state = self._call(status_url, key=key)
+            status = str(state.get("status", "")).upper()
+            if state.get("error"):
+                raise RuntimeError(f"fal.ai reports a failure: {state['error']}")
+            if status == "COMPLETED":
+                url = self._video_url(self._call(result_url, key=key))
+                if not url:
+                    raise RuntimeError("fal.ai finished but returned no video.")
+                return url, key
+            waited = time.time() - started
+            place = state.get("queue_position")
+            say(f"generating — {int(waited // 60)}m{int(waited % 60):02d}s elapsed"
+                + (f", queue position {place}" if status == "IN_QUEUE" and place else ""))
+            time.sleep(POLL_SECONDS)
+        raise RuntimeError("fal.ai did not finish within an hour.")
+
+    def download(self, key, uri, dest):
+        dest = pathlib.Path(dest)
+        try:
+            body, _ = net.request(uri, timeout=600)
+        except net.HTTPError as exc:
+            raise RuntimeError("Download failed: " + exc.describe()) from None
+        dest.write_bytes(body)
+        return dest
+
+
+PROVIDERS = {"venice": Venice(), "fal": Fal(), "google": Google(),
+             "runway": Runway(), "higgsfield": Higgsfield()}
 DEFAULT = "venice"

@@ -245,10 +245,12 @@ class SettingsDialog(QtWidgets.QDialog):
         L = QtWidgets.QFormLayout(self)
 
         self.venice = QtWidgets.QLineEdit(cfg.get("venice_api_key", ""))
+        self.fal = QtWidgets.QLineEdit(cfg.get("fal_api_key", ""))
         self.google = QtWidgets.QLineEdit(cfg.get("google_api_key", ""))
         self.runway = QtWidgets.QLineEdit(cfg.get("runway_api_key", ""))
         self.higgsfield = QtWidgets.QLineEdit(cfg.get("higgsfield_api_key", ""))
         for box, where in ((self.venice, "venice.ai/settings/api"),
+                           (self.fal, "fal.ai/dashboard/keys"),
                            (self.google, "aistudio.google.com"),
                            (self.runway, "dev.runwayml.com")):
             box.setEchoMode(_PASSWORD)
@@ -258,6 +260,7 @@ class SettingsDialog(QtWidgets.QDialog):
             "key_id:key_secret from console.higgsfield.ai")
 
         L.addRow("Venice key", self.venice)
+        L.addRow("fal.ai key", self.fal)
         L.addRow("Google key", self.google)
         L.addRow("Runway key", self.runway)
         L.addRow("Higgsfield key", self.higgsfield)
@@ -282,8 +285,8 @@ class SettingsDialog(QtWidgets.QDialog):
 
         note = QtWidgets.QLabel(
             "Keys are stored in ~/.config/flame-io-gen/config.json, readable "
-            "only by you. A facility-wide key set in FLAME_IOGEN_GOOGLE_KEY "
-            "or FLAME_IOGEN_RUNWAY_KEY overrides this.")
+            "only by you. A key set in the environment, such as "
+            "FLAME_IOGEN_VENICE_KEY or FLAME_IOGEN_FAL_KEY, overrides this.")
         note.setWordWrap(True)
         L.addRow("", note)
 
@@ -294,13 +297,14 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _toggle_echo(self, on):
         mode = _enum(QtWidgets.QLineEdit, "EchoMode", "Normal") if on else _PASSWORD
-        for box in (self.venice, self.google, self.runway, self.higgsfield):
+        for box in (self.venice, self.fal, self.google, self.runway, self.higgsfield):
             box.setEchoMode(mode)
 
     def _save(self):
         self.cfg["venice_api_key"] = self.venice.text().strip()
         self.cfg["google_api_key"] = self.google.text().strip()
         self.cfg["runway_api_key"] = self.runway.text().strip()
+        self.cfg["fal_api_key"] = self.fal.text().strip()
         self.cfg["higgsfield_api_key"] = self.higgsfield.text().strip()
         self.cfg["export_preset"] = self.preset.text().strip()
         self.cfg["ca_bundle"] = self.ca.text().strip()

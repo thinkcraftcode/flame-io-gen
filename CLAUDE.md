@@ -41,6 +41,7 @@ service.
 python3 tests/test_offline.py
 python3 tests/test_venice_e2e.py
 python3 tests/test_higgsfield_e2e.py
+python3 tests/test_fal_e2e.py
 python3 tests/test_job_e2e.py
 pip install PySide6-Essentials
 QT_QPA_PLATFORM=offscreen python3 tests/test_dialog.py
