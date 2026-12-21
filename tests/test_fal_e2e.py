@@ -40,7 +40,12 @@ def aliased(props, required):
 
 ALPHA, REFRAME = "lightricks/ltx-2.5/alpha-gen", "lightricks/ltx-2.5/reframe"
 
+HDR = "lightricks/ltx-2.5/hdr"
+
 CATALOG = {
+    HDR: ("LTX 2.5 SDR to HDR v2", openapi(HDR, {
+        "video_url": {"type": "string"},
+        "output_colorspace": {"enum": ["acescg", "acescct"], "default": "acescg"}}, ["video_url"])),
     ALPHA: ("LTX 2.5 AlphaGen V2", openapi(ALPHA, {
         "video_url": {"type": "string"}, "keyframes": {"anyOf": [{"type": "array"}, {"type": "null"}]}},
         ["video_url"])),
@@ -98,8 +103,9 @@ class H(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
         S["paths"].append(url.path)
-        if url.path in ("/cutout.mov", "/matte.mp4"):
-            data = b"MOV" + MP4 if url.path.endswith(".mov") else b"MATTE" + MP4
+        if url.path in ("/cutout.mov", "/matte.mp4", "/hlg.mov", "/frames.zip"):
+            data = {"/cutout.mov": b"MOV", "/matte.mp4": b"MATTE", "/hlg.mov": b"HLG",
+                    "/frames.zip": b"PK"}[url.path] + MP4
             self.send_response(200); self.send_header("Content-Length", str(len(data)))
             self.end_headers(); return self.wfile.write(data)
         if url.path == "/out.mp4":
@@ -132,6 +138,9 @@ class H(BaseHTTPRequestHandler):
             if S["fail"]:
                 state.update(error=S["fail"], error_type="content_policy_violation")
             return self._json(200, state)
+        if "/requests/" in url.path and S.get("hdr"):
+            return self._json(200, {"video": {"url": base + "/hlg.mov"},
+                                    "exr_frames": {"url": base + "/frames.zip"}})
         if "/requests/" in url.path and S.get("alpha"):
             return self._json(200, {"matte_video": {"url": base + "/matte.mp4"},
                                     "cutout_video": {"url": base + "/cutout.mov"}})
@@ -189,7 +198,7 @@ print("1. the model list comes from fal's catalog")
 check("no key, no list and no request", F.list_models("") == {} and S["catalog_calls"] == 0)
 models = F.list_models("GOOD")
 check("edit and upscale models that need only a clip and a prompt are offered",
-      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25, ALPHA, REFRAME},
+      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25, ALPHA, REFRAME, HDR},
       sorted(models))
 check("one retired id in a batch does not lose the rest", MUSE in models and UP25 in models)
 check("schemas are asked for at most ten at a time", S.get("asked", 0) <= 10, S.get("asked"))
@@ -266,6 +275,19 @@ check("the ProRes cutout is the result, kept as a .mov",
       got.name == "plate_ai-gen_261220_2200.mov" and got.read_bytes().startswith(b"MOV"), got.name)
 matte = job / "plate_ai-gen_261220_2200_matte.mp4"
 check("the matte is saved beside it", matte.exists() and matte.read_bytes().startswith(b"MATTE"),
+      sorted(f.name for f in job.iterdir()))
+
+S["polls"], S["hdr"] = 0, True
+uri, key = F.run("GOOD", HDR, str(src), "", "source", said.append)
+got = F.download(key, uri, job / "plate_ai-gen_261220_2210.mp4")
+S["hdr"] = False
+check("SDR to HDR sends the clip alone", S["submit"] == (HDR, {"video_url": base + "/files/in.mp4"}),
+      S["submit"])
+check("the HDR movie is the result", got.name == "plate_ai-gen_261220_2210.mov"
+      and got.read_bytes().startswith(b"HLG"), got.name)
+frames = job / "plate_ai-gen_261220_2210_exr-frames.zip"
+check("the EXR frames are saved beside it as a zip",
+      frames.exists() and frames.read_bytes().startswith(b"PK"),
       sorted(f.name for f in job.iterdir()))
 
 print("4. failures are reported in plain words")

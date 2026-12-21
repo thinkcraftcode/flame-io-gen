@@ -595,7 +595,7 @@ class Fal:
     CACHE_HOURS = 24
     PAGE = 10
     WANTED = ("edit", "video-to-video", "upscale", "recast", "relight",
-              "render-to-real", "vsr", "reframe", "alpha-gen")
+              "render-to-real", "vsr", "reframe", "alpha-gen", "hdr")
     MOVIES = (".mp4", ".mov", ".webm", ".mkv")
     UNWANTED = ("reference", "lipsync", "sfx", "merge", "audio", "subtitle",
                 "music", "sound", "lora")
@@ -628,7 +628,7 @@ class Fal:
         return name.split("-")[0].title()
 
     def _cache_file(self):
-        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models_v2.json"
+        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models_v3.json"
 
     def _input_schema(self, endpoint_id, openapi):
         schemas = (openapi.get("components") or {}).get("schemas") or {}
@@ -682,7 +682,8 @@ class Fal:
             "vendor": self._vendor(endpoint_id),
             "mode": ("upscale" if ("upscale" in low or "vsr" in low) else
                      "reframe" if "reframe" in low else
-                     "alpha" if "alpha" in low else "edit"),
+                     "alpha" if "alpha" in low else
+                     "hdr" if "hdr" in low else "edit"),
             "aspect_ratios": self._enum(props.get("aspect_ratio")),
             "resolutions": self._enum(props.get("resolution")) or ["source"],
             "fps": None, "max_seconds": None,
@@ -855,8 +856,9 @@ class Fal:
         for name, url in extras.items():
             tag = name.replace("_video", "").replace("_", "-")
             try:
+                ext = pathlib.PurePosixPath(urllib.parse.urlparse(url).path).suffix.lower()
                 self._fetch(url, dest.with_name(
-                    f"{dest.stem}_{tag}{self._suffix(url, '.mp4')}"))
+                    f"{dest.stem}_{tag}{ext if 1 < len(ext) <= 6 else '.bin'}"))
             except RuntimeError:
                 pass
         return dest
