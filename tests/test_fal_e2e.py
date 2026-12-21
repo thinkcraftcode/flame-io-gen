@@ -29,7 +29,7 @@ def openapi(endpoint, props, required):
             "components": {"schemas": {"In": {"properties": props, "required": required}}}}
 
 MUSE = "meta/muse-video-2/video-to-video"
-WAN_A, WAN_B = "fal-ai/wan/v2.7/edit-video", "fal-ai/wan/v2.2-a14b/video-to-video"
+WAN_A, WAN_B = "fal-ai/wan/v2.7/edit-video", "fal-ai/wan/v2.6/edit-video"
 UP25 = "lightricks/ltx-2.5/upscale"
 
 
