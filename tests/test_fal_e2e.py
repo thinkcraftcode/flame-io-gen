@@ -38,7 +38,17 @@ def aliased(props, required):
     return doc
 
 
+ALPHA, REFRAME = "lightricks/ltx-2.5/alpha-gen", "lightricks/ltx-2.5/reframe"
+
 CATALOG = {
+    ALPHA: ("LTX 2.5 AlphaGen V2", openapi(ALPHA, {
+        "video_url": {"type": "string"}, "keyframes": {"anyOf": [{"type": "array"}, {"type": "null"}]}},
+        ["video_url"])),
+    REFRAME: ("LTX 2.5 Reframe", openapi(REFRAME, {
+        "video_url": {"type": "string"},
+        "aspect_ratio": {"enum": ["1:1", "4:5", "5:4", "9:16", "16:9"], "default": "16:9"},
+        "resolution": {"enum": ["720p", "1080p", "1080x1920", "1920x1080"], "default": "1080p"}},
+        ["video_url"])),
     MUSE: ("Muse Video 2 Video to Video", aliased({
         "prompt": {"type": "string"}, "video_urls": {"type": "array"}}, ["prompt", "video_urls"])),
     WAN_A: ("Wan", openapi(WAN_A, {"prompt": {"type": "string"}, "video_url": {"type": "string"}},
@@ -88,6 +98,10 @@ class H(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(url.query)
         S["paths"].append(url.path)
+        if url.path in ("/cutout.mov", "/matte.mp4"):
+            data = b"MOV" + MP4 if url.path.endswith(".mov") else b"MATTE" + MP4
+            self.send_response(200); self.send_header("Content-Length", str(len(data)))
+            self.end_headers(); return self.wfile.write(data)
         if url.path == "/out.mp4":
             self.send_response(200); self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(len(MP4))); self.end_headers()
@@ -118,6 +132,9 @@ class H(BaseHTTPRequestHandler):
             if S["fail"]:
                 state.update(error=S["fail"], error_type="content_policy_violation")
             return self._json(200, state)
+        if "/requests/" in url.path and S.get("alpha"):
+            return self._json(200, {"matte_video": {"url": base + "/matte.mp4"},
+                                    "cutout_video": {"url": base + "/cutout.mov"}})
         if "/requests/" in url.path:
             return self._json(200, {"video": {"url": base + "/out.mp4",
                                               "content_type": "video/mp4"}})
@@ -172,7 +189,8 @@ print("1. the model list comes from fal's catalog")
 check("no key, no list and no request", F.list_models("") == {} and S["catalog_calls"] == 0)
 models = F.list_models("GOOD")
 check("edit and upscale models that need only a clip and a prompt are offered",
-      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25}, sorted(models))
+      set(models) == {EDIT, OMNI, UPSCALE, MUSE, WAN_A, WAN_B, UP25, ALPHA, REFRAME},
+      sorted(models))
 check("one retired id in a batch does not lose the rest", MUSE in models and UP25 in models)
 check("schemas are asked for at most ten at a time", S.get("asked", 0) <= 10, S.get("asked"))
 check("two models with the same name are told apart",
@@ -229,6 +247,26 @@ S["polls"] = 0
 F.run("GOOD", MUSE, str(src), "x", "source", said.append)
 check("a model that takes a list of videos gets a list of one",
       S["submit"] == (MUSE, {"video_urls": [base + "/files/in.mp4"], "prompt": "x"}), S["submit"])
+
+print("3b. reframe and alpha")
+S["polls"] = 0
+F.run("GOOD", REFRAME, str(src), "", "1080x1920", said.append)
+check("a WxH Output sets the matching aspect ratio",
+      S["submit"] == (REFRAME, {"video_url": base + "/files/in.mp4",
+                                "resolution": "1080x1920", "aspect_ratio": "9:16"}), S["submit"])
+S["polls"] = 0
+F.run("GOOD", REFRAME, str(src), "", "1080p", said.append)
+check("a plain Output leaves the aspect ratio to the model",
+      S["submit"][1] == {"video_url": base + "/files/in.mp4", "resolution": "1080p"}, S["submit"])
+S["polls"], S["alpha"] = 0, True
+uri, key = F.run("GOOD", ALPHA, str(src), "", "source", said.append)
+got = F.download(key, uri, job / "plate_ai-gen_261220_2200.mp4")
+S["alpha"] = False
+check("the ProRes cutout is the result, kept as a .mov",
+      got.name == "plate_ai-gen_261220_2200.mov" and got.read_bytes().startswith(b"MOV"), got.name)
+matte = job / "plate_ai-gen_261220_2200_matte.mp4"
+check("the matte is saved beside it", matte.exists() and matte.read_bytes().startswith(b"MATTE"),
+      sorted(f.name for f in job.iterdir()))
 
 print("4. failures are reported in plain words")
 S["put"] = None

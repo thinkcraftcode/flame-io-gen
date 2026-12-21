@@ -1,6 +1,6 @@
 """The menu actions themselves."""
 from __future__ import annotations
-import os, pathlib, threading, time, traceback
+import os, pathlib, re, threading, time, traceback
 
 import flame
 try:
@@ -324,7 +324,8 @@ def _latest_result():
             if not job.is_dir():
                 continue
             for f in list(job.glob(f"*{config.TAG}*")) + list(job.glob("result.*")):
-                if (f.suffix.lower() in (".mp4", ".mov", ".webm")
+                named = re.search(r"_\d{6}_\d{4}$", f.stem) or f.stem == "result"
+                if (f.suffix.lower() in (".mp4", ".mov", ".webm") and named
                         and "_prores" not in f.stem
                         and f.stat().st_size > 4096):
                     found.append(f)

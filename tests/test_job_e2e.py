@@ -229,9 +229,10 @@ import shutil as _sh2
 _sh2.copytree(job, _root / "261217_1254")
 actions.config.load = lambda: {"work_dir": str(_root)}
 try:
+    (_root / "261217_1254" / RESULT.replace(".mp4", "_matte.mp4")).write_bytes(b"m" * 9000)
     latest = actions._latest_result()
-    check("finds the newest result", latest is not None and latest.name == RESULT,
-          latest)
+    check("finds the newest result, not a matte saved beside it",
+          latest is not None and latest.name == RESULT, latest)
     actions._import_last([])
 finally:
     actions.config.load = _orig_load

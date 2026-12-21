@@ -1,5 +1,5 @@
 """Service registry."""
-import json, time, base64, pathlib, urllib.request
+import json, math, time, base64, pathlib, urllib.request, urllib.parse
 try:
     from . import models as G, client as GC, net
 except ImportError:
@@ -595,7 +595,8 @@ class Fal:
     CACHE_HOURS = 24
     PAGE = 10
     WANTED = ("edit", "video-to-video", "upscale", "recast", "relight",
-              "render-to-real", "vsr")
+              "render-to-real", "vsr", "reframe", "alpha-gen")
+    MOVIES = (".mp4", ".mov", ".webm", ".mkv")
     UNWANTED = ("reference", "lipsync", "sfx", "merge", "audio", "subtitle",
                 "music", "sound", "lora")
     VIDEO_FIELDS = ("video_url", "video_urls")
@@ -605,6 +606,7 @@ class Fal:
               "luma": "Luma", "bytedance": "ByteDance", "kling": "Kling",
               "bria": "Bria", "openimaginglab": "Open Imaging Lab"}
     _specs: dict = {}
+    _extras: dict = {}
 
     def _h(self, key):
         return {"Authorization": f"Key {key}", "Content-Type": "application/json"}
@@ -626,7 +628,7 @@ class Fal:
         return name.split("-")[0].title()
 
     def _cache_file(self):
-        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models.json"
+        return pathlib.Path.home() / ".config" / "flame-io-gen" / "fal_models_v2.json"
 
     def _input_schema(self, endpoint_id, openapi):
         schemas = (openapi.get("components") or {}).get("schemas") or {}
@@ -678,7 +680,10 @@ class Fal:
         return {
             "label": meta.get("display_name") or endpoint_id,
             "vendor": self._vendor(endpoint_id),
-            "mode": "upscale" if ("upscale" in low or "vsr" in low) else "edit",
+            "mode": ("upscale" if ("upscale" in low or "vsr" in low) else
+                     "reframe" if "reframe" in low else
+                     "alpha" if "alpha" in low else "edit"),
+            "aspect_ratios": self._enum(props.get("aspect_ratio")),
             "resolutions": self._enum(props.get("resolution")) or ["source"],
             "fps": None, "max_seconds": None,
             "no_prompt": "prompt" not in props,
@@ -764,17 +769,27 @@ class Fal:
             raise RuntimeError("fal.ai upload failed: " + exc.describe()) from None
         return slot["file_url"]
 
-    def _video_url(self, result):
-        for name in ("video", "output", "result"):
-            value = result.get(name)
-            if isinstance(value, dict) and value.get("url"):
-                return value["url"]
-            if isinstance(value, str) and value.startswith("http"):
-                return value
-        videos = result.get("videos")
-        if isinstance(videos, list) and videos and isinstance(videos[0], dict):
-            return videos[0].get("url")
-        return result.get("video_url")
+    def _files(self, result):
+        """(main url, {name: url} of any other files) from a result."""
+        found = {}
+        for name, value in result.items():
+            if isinstance(value, list) and value:
+                value = value[0]
+            if isinstance(value, dict) and str(value.get("url", "")).startswith("http"):
+                found[name] = value["url"]
+            elif isinstance(value, str) and value.startswith("http"):
+                found[name] = value
+        for name in ("video", "cutout_video", "output", "result", "videos", "video_url"):
+            if name in found:
+                return found.pop(name), found
+        if found:
+            name = next(iter(found))
+            return found.pop(name), found
+        return None, {}
+
+    def _suffix(self, url, fallback):
+        ext = pathlib.PurePosixPath(urllib.parse.urlparse(url).path).suffix.lower()
+        return ext if ext in self.MOVIES else fallback
 
     def run(self, key, model, src, prompt, resolution, say, limit=3600):
         spec = self.list_models(key).get(model)
@@ -790,6 +805,13 @@ class Fal:
             body["prompt"] = prompt
         if spec["sends_resolution"] and resolution in spec["resolutions"]:
             body["resolution"] = resolution
+            size = resolution.split("x")
+            if len(size) == 2 and all(n.isdigit() for n in size):
+                w, h = int(size[0]), int(size[1])
+                d = math.gcd(w, h)
+                ratio = f"{w // d}:{h // d}"
+                if ratio in (spec.get("aspect_ratios") or []):
+                    body["aspect_ratio"] = ratio
         job = self._call(f"{self.QUEUE}/{model}", body, key)
         request_id = job["request_id"]
         app = "/".join(model.split("/")[:2])
@@ -807,7 +829,7 @@ class Fal:
             if state.get("error"):
                 raise RuntimeError(f"fal.ai reports a failure: {state['error']}")
             if status == "COMPLETED":
-                url = self._video_url(self._call(result_url, key=key))
+                url, self._extras = self._files(self._call(result_url, key=key))
                 if not url:
                     raise RuntimeError("fal.ai finished but returned no video.")
                 return url, key
@@ -818,13 +840,25 @@ class Fal:
             time.sleep(POLL_SECONDS)
         raise RuntimeError("fal.ai did not finish within an hour.")
 
-    def download(self, key, uri, dest):
-        dest = pathlib.Path(dest)
+    def _fetch(self, uri, dest):
         try:
             body, _ = net.request(uri, timeout=600)
         except net.HTTPError as exc:
             raise RuntimeError("Download failed: " + exc.describe()) from None
         dest.write_bytes(body)
+        return dest
+
+    def download(self, key, uri, dest):
+        dest = pathlib.Path(dest)
+        dest = self._fetch(uri, dest.with_suffix(self._suffix(uri, dest.suffix)))
+        extras, self._extras = self._extras, {}
+        for name, url in extras.items():
+            tag = name.replace("_video", "").replace("_", "-")
+            try:
+                self._fetch(url, dest.with_name(
+                    f"{dest.stem}_{tag}{self._suffix(url, '.mp4')}"))
+            except RuntimeError:
+                pass
         return dest
 
 
