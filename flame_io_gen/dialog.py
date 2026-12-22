@@ -248,22 +248,17 @@ class SettingsDialog(QtWidgets.QDialog):
         self.fal = QtWidgets.QLineEdit(cfg.get("fal_api_key", ""))
         self.google = QtWidgets.QLineEdit(cfg.get("google_api_key", ""))
         self.runway = QtWidgets.QLineEdit(cfg.get("runway_api_key", ""))
-        self.higgsfield = QtWidgets.QLineEdit(cfg.get("higgsfield_api_key", ""))
         for box, where in ((self.venice, "venice.ai/settings/api"),
                            (self.fal, "fal.ai/dashboard/keys"),
                            (self.google, "aistudio.google.com"),
                            (self.runway, "dev.runwayml.com")):
             box.setEchoMode(_PASSWORD)
             box.setPlaceholderText(f"paste your key from {where}")
-        self.higgsfield.setEchoMode(_PASSWORD)
-        self.higgsfield.setPlaceholderText(
-            "key_id:key_secret from console.higgsfield.ai")
 
         L.addRow("Venice key", self.venice)
         L.addRow("fal.ai key", self.fal)
         L.addRow("Google key", self.google)
         L.addRow("Runway key", self.runway)
-        L.addRow("Higgsfield key", self.higgsfield)
 
         self.work = QtWidgets.QLineEdit(cfg.get("work_dir", ""))
         self.work.setPlaceholderText("where exports and results are written")
@@ -297,7 +292,7 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def _toggle_echo(self, on):
         mode = _enum(QtWidgets.QLineEdit, "EchoMode", "Normal") if on else _PASSWORD
-        for box in (self.venice, self.fal, self.google, self.runway, self.higgsfield):
+        for box in (self.venice, self.fal, self.google, self.runway):
             box.setEchoMode(mode)
 
     def _save(self):
@@ -305,7 +300,6 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cfg["google_api_key"] = self.google.text().strip()
         self.cfg["runway_api_key"] = self.runway.text().strip()
         self.cfg["fal_api_key"] = self.fal.text().strip()
-        self.cfg["higgsfield_api_key"] = self.higgsfield.text().strip()
         self.cfg["export_preset"] = self.preset.text().strip()
         self.cfg["ca_bundle"] = self.ca.text().strip()
         work = self.work.text().strip()

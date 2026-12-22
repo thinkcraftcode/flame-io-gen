@@ -30,7 +30,7 @@ Read `README.md` and `docs/flame-notes.md`.
 One class in `flame_io_gen/providers.py` with `key_name`, `label`,
 `list_models`, `run` and `download`, registered in `PROVIDERS`. Add its key to
 `config.py` and the Settings dialog, and a test like
-`tests/test_higgsfield_e2e.py` that runs it against a local server.
+`tests/test_fal_e2e.py` that runs it against a local server.
 
 ## Tests
 
@@ -40,7 +40,6 @@ service.
 ```bash
 python3 tests/test_offline.py
 python3 tests/test_venice_e2e.py
-python3 tests/test_higgsfield_e2e.py
 python3 tests/test_fal_e2e.py
 python3 tests/test_job_e2e.py
 pip install PySide6-Essentials
