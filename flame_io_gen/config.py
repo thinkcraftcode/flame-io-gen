@@ -51,9 +51,8 @@ def load():
         "FLAME_IOGEN_GOOGLE_KEY", d.get("google_api_key") or d.get("api_key", ""))
     d["runway_api_key"] = os.environ.get(
         "FLAME_IOGEN_RUNWAY_KEY", d["runway_api_key"])
-    d.pop("higgsfield_api_key", None)
-    if d.get("default_service") == "higgsfield":
-        d["default_service"], d["default_model"] = "venice", ""
+    for name in [k for k in d if k.endswith("_api_key") and k not in DEFAULTS]:
+        d.pop(name)
     d["fal_api_key"] = os.environ.get(
         "FLAME_IOGEN_FAL_KEY", d.get("fal_api_key", ""))
     d["venice_api_key"] = os.environ.get(
